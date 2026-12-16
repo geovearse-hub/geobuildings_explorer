@@ -4,13 +4,13 @@ once `set_footprints` receives a list it draws the real footprints of a finished
 from __future__ import annotations
 
 import math
-import random
 
 from qgis.PyQt.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from qgis.PyQt.QtWidgets import QSizePolicy, QWidget
 
 from ..core import tiles as tilemath
+from ..core.prng import Sequence
 from .basemap import ATTRIBUTION, MAX_ZOOM, basemap
 from .theme import C, SOURCE_COLOR, font, qc
 
@@ -139,8 +139,8 @@ class FootprintMap(QWidget):
     # ------------------------------------------------------------------ model (geometry only)
     def _build_model(self, w: float, h: float) -> dict:
         unit = min(w, h)
-        rnd = random.Random(self.seed)
-        jit = random.Random(self.seed * 31 + 5)
+        rnd = Sequence(self.seed)
+        jit = Sequence(self.seed * 31 + 5)
         outline = [(fx * w + (jit.random() * 2 - 1) * 0.025 * w, fy * h + (jit.random() * 2 - 1) * 0.025 * h)
                    for fx, fy in OUTLINE]
         project = None

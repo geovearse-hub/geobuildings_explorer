@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.4
+- Passes the QGIS plugin repository's automated security scan: SHA-256 cache file names, a built-in generator instead of the `random` module for the demo map, logged (not silent) settings errors, escaped text-direction marks in the source.
+
 ## 0.5.3
 - Satellite background (Esri World Imagery) behind the selected area in the plugin map, with a dark/satellite switch, source attribution and a fallback when tiles cannot load.
 

@@ -132,7 +132,7 @@ class FileCache:
         self.folder, self.days, self.prefix = folder, days, prefix
 
     def path_for(self, url: str, suffix: str = "") -> str:
-        return os.path.join(self.folder, "%s_%s%s" % (self.prefix, hashlib.sha1(url.encode("utf-8")).hexdigest()[:20], suffix))
+        return os.path.join(self.folder, "%s_%s%s" % (self.prefix, hashlib.sha256(url.encode("utf-8")).hexdigest()[:20], suffix))
 
     def fresh(self, path: str) -> bool:
         try:

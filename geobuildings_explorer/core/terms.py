@@ -2,7 +2,7 @@
 
 APP_NAME = "GeoBuildings Explorer"
 APP_TAGLINE = "مستكشف المباني الجغرافي"
-VERSION_TEXT = "الإصدار 0.5.3"
+VERSION_TEXT = "الإصدار 0.5.4"
 DEVELOPER_NAME = "Khaled El Serafy"
 DEVELOPER_URL = "https://www.linkedin.com/in/khaled-elserafy-4317b22a4/"
 

@@ -202,7 +202,7 @@ class TileCache:
         self.folder, self.days = folder, days
 
     def _path(self, query: str) -> str:
-        return os.path.join(self.folder, "osm_%s.json.gz" % hashlib.sha1(query.encode("utf-8")).hexdigest()[:20])
+        return os.path.join(self.folder, "osm_%s.json.gz" % hashlib.sha256(query.encode("utf-8")).hexdigest()[:20])
 
     def get(self, query: str) -> Optional[dict]:
         path = self._path(query)

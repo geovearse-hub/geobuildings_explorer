@@ -71,7 +71,7 @@ class PreviewPage(Page):
             values = (rid, SHORT_NAME.get(kind, kind), "%.1f" % area, conf, typ, floors, centre)
             for c, text in enumerate(values):
                 if c in (0, 1, 2, 3, 6):  # Latin text and numbers: keep their own left-to-right order
-                    text = "‪" + text + "‬"
+                    text = "\u202a" + text + "\u202c"
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 if c == 1:

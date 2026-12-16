@@ -5,6 +5,7 @@ disk cache apply), keeps the decoded tiles in memory and tells the maps to repai
 screenshots, preview build) it stays unavailable and the maps keep their dark look."""
 from __future__ import annotations
 
+import logging
 import time
 from collections import OrderedDict
 
@@ -13,6 +14,8 @@ from qgis.PyQt.QtGui import QPixmap
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
 from ..core import tiles
+
+_log = logging.getLogger(__name__)
 
 URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 ATTRIBUTION = "Esri, Maxar, Earthstar Geographics"
@@ -64,8 +67,8 @@ class Basemap(QObject):
         self.enabled = on
         try:
             QSettings().setValue(SETTING, "true" if on else "false")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001  (a settings failure must never break the map)
+            _log.debug("could not save the map background choice: %s", exc)
         self.changed.emit()
 
     # ---------------------------------------------------------------- tiles

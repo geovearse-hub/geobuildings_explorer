@@ -679,5 +679,25 @@ check("choose_zoom: 1 px per 38 m -> z12ish", tm.choose_zoom(1 / 38.2) == 12 and
 check("ancestors", list(tm.ancestors(15, 20001, 13003, 2)) == [(14, 10000, 6501, 1), (13, 5000, 3250, 2)] and list(tm.ancestors(1, 1, 1, 3)) == [(0, 0, 0, 1)], list(tm.ancestors(15, 20001, 13003, 2)))
 check("fill_url", tm.fill_url("https://h/{z}/{y}/{x}", 5, 7, 9) == "https://h/5/9/7")
 
+
+# =========================================================================== demo-map number generator
+from geobuildings_explorer.core.prng import Sequence  # noqa: E402
+
+_s1, _s2, _s3 = Sequence(7), Sequence(7), Sequence(8)
+_v1, _v2, _v3 = [_s1.random() for _ in range(200)], [_s2.random() for _ in range(200)], [_s3.random() for _ in range(200)]
+check("prng: same seed, same numbers", _v1 == _v2)
+check("prng: another seed, other numbers", _v1 != _v3)
+check("prng: always in [0, 1)", all(0.0 <= v < 1.0 for v in _v1 + _v3))
+_g = Sequence(3)
+_big = [_g.random() for _ in range(20000)]
+check("prng: roughly uniform (mean 0.5, every tenth used)", abs(sum(_big) / len(_big) - 0.5) < 0.01 and all(sum(1 for v in _big if int(v * 10) == k) > 1700 for k in range(10)))
+check("prng: tiny and negative seeds work", 0 <= Sequence(0).random() < 1 and 0 <= Sequence(-5).random() < 1)
+
+# cache file names are stable and distinct per request
+from geobuildings_explorer.core import microsoft as _ms  # noqa: E402
+_fc = _ms.FileCache("/x", 7, "ms")
+check("cache names: stable, distinct, hex", _fc.path_for("http://a/1") == _fc.path_for("http://a/1") != _fc.path_for("http://a/2")
+      and len(os.path.basename(_fc.path_for("http://a/1"))) == len("ms_") + 20)
+
 print("unit_core: %d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
