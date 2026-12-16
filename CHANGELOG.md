@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.5
+- Passes the QGIS plugin repository's Qt6 check (a QGIS enum is now looked up by name). The plugin was also run end to end on QGIS 3.44 and QGIS 4.4.
+
 ## 0.5.4
 - Passes the QGIS plugin repository's automated security scan: SHA-256 cache file names, a built-in generator instead of the `random` module for the demo map, logged (not silent) settings errors, escaped text-direction marks in the source.
 

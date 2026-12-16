@@ -1,4 +1,4 @@
-GeoBuildings Explorer — الإصدار 0.5.4
+GeoBuildings Explorer — الإصدار 0.5.5
 
 التثبيت:
   QGIS ← الإضافات ← إدارة الإضافات وتثبيتها ← تثبيت من ملف ZIP ← اختر الملف ← تثبيت.

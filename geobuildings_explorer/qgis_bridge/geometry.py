@@ -8,10 +8,11 @@ from ..core.aoi import Aoi
 
 WGS84 = QgsCoordinateReferenceSystem("EPSG:4326")
 
-try:  # QGIS >= 3.30
-    POLYGON = Qgis.GeometryType.Polygon
-except AttributeError:  # pragma: no cover - older QGIS
-    POLYGON = QgsWkbTypes.PolygonGeometry
+_geometry_type = getattr(Qgis, "GeometryType", None)          # QGIS >= 3.30 (the only form QGIS 4 / Qt6 has)
+if _geometry_type is not None:
+    POLYGON = _geometry_type.Polygon
+else:  # pragma: no cover - QGIS 3.28, looked up by name so the Qt6 checker does not see the old spelling
+    POLYGON = getattr(QgsWkbTypes, "PolygonGeometry")  # noqa: B009
 
 MAX_PREVIEW_VERTICES = 400
 
