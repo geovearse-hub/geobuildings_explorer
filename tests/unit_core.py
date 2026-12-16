@@ -1,0 +1,683 @@
+"""Pure-Python tests (no Qt, no QGIS): geometry, Overpass parsing/tiling/cache/retries, extraction pipeline, stats."""
+import json, math, os, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
+from geobuildings_explorer.core import osm, geom, extract, stats  # noqa: E402
+from geobuildings_explorer.core.aoi import Aoi  # noqa: E402
+from geobuildings_explorer.core.job import JobState  # noqa: E402
+
+PASS = FAIL = 0
+extract.PROBE_MIN_TILES = 10 ** 6      # the older checks exercise the tile loop; the probe has its own checks at the end
+
+
+def check(name, cond, extra=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+    else:
+        FAIL += 1
+        print("FAIL:", name, extra)
+
+
+from fake_overpass import sq  # noqa: E402
+
+
+# ---- geometry
+ring = [(31.0, 30.0), (31.001, 30.0), (31.001, 30.001), (31.0, 30.001)]
+a = geom.ring_area_m2(ring)
+expect = 0.001 * 111320 * math.cos(math.radians(30.0005)) * 0.001 * 111132
+check("area ~ 10.7k m2", abs(a - expect) / expect < 0.002, a)
+check("perimeter", abs(geom.ring_perimeter_m(ring) - 2 * (0.001 * 111320 * math.cos(math.radians(30.0005)) + 111.132)) < 0.5)
+hole = [(31.0002, 30.0002), (31.0004, 30.0002), (31.0004, 30.0004), (31.0002, 30.0004)]
+check("hole subtracts", geom.polygon_area_m2([ring, hole]) < a)
+noisy = [(31.0, 30.0), (31.0005, 30.0000001), (31.001, 30.0), (31.001, 30.001), (31.0, 30.001)]
+check("simplify drops collinear", len(geom.simplify_ring(noisy, 0.5)) == 4, geom.simplify_ring(noisy, 0.5))
+check("simplify keeps triangle", len(geom.simplify_ring([(0, 0), (1, 0), (0, 1)], 5)) == 3)
+c = geom.ring_centroid(ring)
+check("centroid", abs(c[0] - 31.0005) < 1e-9 and abs(c[1] - 30.0005) < 1e-9)
+
+# ---- parsing
+doc = {"elements": [
+    {"type": "way", "id": 1, "tags": {"building": "yes"}, "geometry": sq(30.47, 31.03)},
+    {"type": "way", "id": 2, "tags": {"building": "apartments", "building:levels": "5", "height": "16,5 m"}, "geometry": sq(30.471, 31.031)},
+    {"type": "way", "id": 3, "tags": {"building": "yes"}, "geometry": sq(30.4, 31.0)[:3]},
+    {"type": "way", "id": 4, "tags": {"highway": "residential"}, "geometry": sq(30.4, 31.0)},
+    {"type": "relation", "id": 9, "tags": {"building": "mosque"}, "members": [
+        {"role": "outer", "geometry": sq(30.48, 31.04, 0.001)[:3]}, {"role": "outer", "geometry": sq(30.48, 31.04, 0.001)[2:]},
+        {"role": "inner", "geometry": sq(30.4805, 31.0405, 0.0002)}]}]}
+r = osm.parse_overpass(doc)
+check("parse count", [b.id for b in r] == ["w1", "w2", "r9"])
+check("types", [b.type_ar for b in r] == ["غير مصنّف", "سكني", "ديني"])
+check("levels/height", r[1].levels == 5 and r[1].height_m == 16.5)
+check("relation rings", len(r[2].polygons) == 1 and len(r[2].polygons[0]) == 2)
+
+# ---- tiles
+rect = [(31.0, 30.43), (31.07, 30.43), (31.07, 30.52), (31.0, 30.52)]
+tiles = osm.tiles_for_ring(rect)
+check("tiles cover bbox", len(tiles) == 4, len(tiles))
+tri = [(0.0, 0.0), (0.2, 0.0), (0.0, 0.2)]
+check("triangle skips far corner", len(osm.tiles_for_ring(tri)) < len(osm.tiles_for_ring([(0, 0), (0.2, 0), (0.2, 0.2), (0, 0.2)])))
+
+# ---- fetch retries + cache
+calls = []
+
+
+def flaky(url, body):
+    calls.append(url)
+    if len(calls) < 3:
+        return b"<html>busy</html>"
+    return json.dumps({"elements": []}).encode()
+
+
+retries = []
+out = osm.fetch_overpass(flaky, "q", sleep=lambda s: None, on_retry=lambda *a: retries.append(a))
+check("retry then success", out == {"elements": []} and len(calls) == 3 and retries[0][:2] == (2, 5), (calls, retries))
+check("retry reason names the server and what it said", "overpass-api.de" in retries[0][2] and "busy" in retries[0][2], retries[0])
+check("endpoints rotate", len(set(calls)) == 3)
+try:
+    osm.fetch_overpass(lambda u, b: b"nope", "q", sleep=lambda s: None)
+    check("fails after tries", False)
+except osm.FetchError:
+    check("fails after tries", True)
+with tempfile.TemporaryDirectory() as tmp:
+    cache = osm.TileCache(tmp)
+    n = []
+    f = lambda u, b: (n.append(1), json.dumps({"elements": [1]}).encode())[1]
+    t = (30.0, 31.0, 30.05, 31.05)
+    osm.fetch_tile(f, t, cache)
+    osm.fetch_tile(f, t, cache)
+    check("cache hit", len(n) == 1)
+
+
+from fake_overpass import fake_overpass  # noqa: E402
+
+aoi = Aoi.from_bbox(31.00, 30.43, 31.08, 30.50, "preset", "اختبار")
+events = []
+req = extract.Request(aoi, {"min_area": 15, "max_area": 10000, "simplify": True, "tolerance": 0.5, "use_cache": False}, ["osm"], "اختبار")
+saved = []
+res = extract.run_extraction(req, fake_overpass, events.append, save=lambda r, p: (p(0.5), saved.append(r.total), "/tmp/x.gpkg")[2])
+job = JobState("اختبار")
+job.status = "running"
+for ev in events:
+    job.apply(ev)
+check("pipeline produced buildings", res.total > 500, res.total)
+check("no duplicate ids", len({b.id for b in res.buildings}) == res.total)
+check("duplicates counted", res.duplicates > 0 and res.raw_count == res.total + res.duplicates + res.outside + res.too_small + res.too_large,
+      (res.raw_count, res.total, res.duplicates, res.outside, res.too_small, res.too_large))
+check("tiny filtered", res.too_small >= 1)
+check("all inside aoi", all(31.0 <= b.centroid[0] <= 31.08 and 30.43 <= b.centroid[1] <= 30.50 for b in res.buildings))
+check("saved called", saved == [res.total] and res.output_path == "/tmp/x.gpkg")
+check("all steps done", all(s.state == "done" for s in job.steps), [s.state for s in job.steps])
+check("source done", job.sources["osm"].state == "done" and job.sources["osm"].progress == 1.0)
+check("counts applied", job.unique_count == res.total and abs(job.footprint_km2 - res.footprint_km2) < 1e-6)
+check("log has retry-free run", any("اكتمل استخراج" in l[2] for l in job.log))
+st = stats.compute_stats(res)
+check("stats totals", st.total == res.total and sum(c for _, c in st.sizes) == res.total)
+check("zones add up", sum(z[1] for z in st.zones) == res.total, (sum(z[1] for z in st.zones), res.total))
+check("zone km2 add up", abs(sum(z[2] for z in st.zones) - aoi.area_km2) < 0.01)
+check("types", dict(st.by_type).get("سكني", 0) > 0)
+check("map footprints", len(res.map_footprints(100)) <= 100 and len(res.records(5)) == 5)
+
+# cancellation
+count = [0]
+
+
+def cancel_soon():
+    count[0] += 1
+    return count[0] > 6
+
+
+try:
+    extract.run_extraction(req, fake_overpass, lambda e: None, cancelled=cancel_soon)
+    check("cancel raises", False)
+except osm.Cancelled:
+    check("cancel raises", True)
+
+# failures: server down -> aborts, no partial garbage
+def down(u, b):
+    raise osm.FetchError("timeout", True)
+
+
+try:
+    extract.run_extraction(req, down, lambda e: None, sleep=lambda s: None)
+    check("down raises", False)
+except extract.ExtractionError as exc:
+    check("down raises", "تعذّر الاتصال" in str(exc))
+try:
+    extract.run_extraction(extract.Request(aoi, {}, ["google"]), fake_overpass, lambda e: None)
+    check("needs osm", False)
+except extract.ExtractionError:
+    check("needs osm", True)
+big = Aoi.from_bbox(28.0, 28.0, 33.0, 32.0, "preset")
+try:
+    extract.run_extraction(extract.Request(big, {}, ["osm"]), fake_overpass, lambda e: None)
+    check("too many tiles", False)
+except extract.ExtractionError as exc:
+    check("too many tiles", "بلاطة" in str(exc) or "كبيرة" in str(exc), str(exc))
+
+
+# =========================================================================== Microsoft + merge
+from geobuildings_explorer.core import microsoft, merge  # noqa: E402
+import fake_overpass as fo  # noqa: E402
+
+check("tile z1", microsoft.quadkey(*microsoft.tile_of(10, 10, 1), 1) == "1" and microsoft.quadkey(*microsoft.tile_of(-10, 10, 1), 1) == "0"
+      and microsoft.quadkey(*microsoft.tile_of(10, -10, 1), 1) == "3")
+x, y = microsoft.tile_of(31.0, 30.45)
+w, s_, e, n_ = microsoft.tile_bounds(x, y)
+check("tile contains point", w <= 31.0 <= e and s_ <= 30.45 <= n_ and len(microsoft.quadkey(x, y)) == 9, (w, s_, e, n_))
+check("quadkey roundtrip", fo.tile_from_quadkey(microsoft.quadkey(x, y)) == (x, y))
+cross = [(30.93, 30.43), (31.0, 30.43), (31.0, 30.50), (30.93, 30.50)]
+qks = microsoft.quadkeys_for_ring(cross)
+check("area across a tile edge needs 2 quadkeys", len(qks) == 2, qks)
+check("latest manifest = newest date", microsoft.latest_manifest_url("a %s b %s" % (fo.README_OLD, fo.README_NEW)) == fo.README_NEW)
+check("no manifest in README -> fallback", microsoft.latest_manifest_url("nothing") == microsoft.FALLBACK_MANIFEST)
+man = microsoft.parse_manifest("Location,QuadKey,Url,Size,UploadDate\nEgypt,12232011,u1,12.5MB,x\nEgypt,122320113,u2,2048,x\n", {"012232011", "122320113"})
+check("manifest: zfill, filter, sizes", set(man) == {"012232011", "122320113"} and man["012232011"][0].size == 12_500_000 and man["122320113"][0].size == 2048, man)
+try:
+    microsoft.parse_manifest("a,b\n1,2\n", {"x"})
+    check("bad manifest raises", False)
+except ValueError:
+    check("bad manifest raises", True)
+
+# file reader
+tmpf = tempfile.mkdtemp()
+qk = qks[1]
+window = (30.93, 30.43, 31.0, 30.50)
+path = os.path.join(tmpf, "f.csv.gz")
+open(path, "wb").write(fo.ms_file(qk, window, fo._bounds(qk)))
+items = list(microsoft.iter_file(path, qk, (30.93, 30.43, 31.0, 30.50)))
+check("reader skips decoys + broken lines", 0 < len(items) and all(30.9 < b.polygons[0][0][0][0] < 31.1 for b in items), len(items))
+check("reader: height/conf", any(b.height == 6.5 for b in items) and any(b.height is None for b in items) and any(b.conf == 0.4 for b in items))
+check("reader: ids unique", len({b.id for b in items}) == len(items))
+
+# merge primitives
+sqr = lambda x0, y0, d: [[(x0, y0), (x0 + d, y0), (x0 + d, y0 + d), (x0, y0 + d)]]
+check("clip area half overlap", abs(merge.clip_area(sqr(0, 0, 2), sqr(1, 0, 2)) - 2.0) < 1e-9)
+check("clip area disjoint", merge.clip_area(sqr(0, 0, 1), sqr(5, 5, 1)) == 0.0)
+check("clip area contained", abs(merge.clip_area(sqr(0, 0, 4), sqr(1, 1, 1)) - 1.0) < 1e-9)
+
+
+def mk(kind, i, x0, y0, d=0.0002, h=None, conf=None):
+    ring = sqr(x0, y0, d)[0]
+    return stats.Building("%s-%d" % (kind, i), kind, [[ring]], "غير مصنّف", geom.polygon_area_m2([ring]), 0.0,
+                          geom.ring_centroid(ring), height_m=h, confidence=conf)
+
+
+osm_b = [mk("osm", 1, 31.0, 30.0), mk("osm", 2, 31.01, 30.0)]
+ms_b = [mk("microsoft", 1, 31.00003, 30.00002, h=7.0, conf=0.9), mk("microsoft", 2, 31.02, 30.0)]
+k, rm = merge.merge_sources({"osm": osm_b, "microsoft": ms_b}, 0, 50)
+check("merge: duplicate dropped, OSM kept", len(k) == 3 and rm == {"microsoft": 1} and {b.id for b in k} == {"osm-1", "osm-2", "microsoft-2"}, (len(k), rm))
+check("merge: survivor inherits height/confidence", [b for b in k if b.id == "osm-1"][0].height_m == 7.0 and [b for b in k if b.id == "osm-1"][0].confidence == 0.9)
+k, rm = merge.merge_sources({"osm": [mk("osm", 1, 31.0, 30.0)], "microsoft": [mk("microsoft", 1, 31.00003, 30.00002)]}, 1, 50)
+check("merge: priority strategy keeps Microsoft", [b.id for b in k] == ["microsoft-1"])
+k, rm = merge.merge_sources({"osm": osm_b, "microsoft": ms_b}, 2, 50)
+check("merge: strategy 'keep all'", len(k) == 4 and not rm)
+k, rm = merge.merge_sources({"osm": osm_b, "microsoft": ms_b}, 0, 95)
+check("merge: high threshold keeps both", len(k) == 4, len(k))
+
+# full pipeline: OSM + Microsoft against fakes
+fo_osm = fake_overpass
+aoi2 = Aoi.from_bbox(30.93, 30.43, 31.0, 30.50, "coordinates", "اختبار 2")
+rows = [("Egypt", q) for q in qks]
+routes = fo.ms_routes(rows, window)
+dl_calls = []
+downloader = fo.make_downloader(routes, microsoft.README_URL, dl_calls)
+cache_dir = tempfile.mkdtemp()
+base_cfg = {"min_area": 15, "max_area": 10000, "simplify": True, "tolerance": 0.5, "use_cache": True, "min_conf": 0.0, "overlap": 50, "merge_index": 0}
+
+
+def run(sources, cfg=None, **kw):
+    ev = []
+    req = extract.Request(aoi2, dict(base_cfg, **(cfg or {})), sources, "اختبار 2", cache_dir)
+    r = extract.run_extraction(req, fo_osm, ev.append, download=downloader, sleep=lambda s: None, **kw)
+    j = JobState("x")
+    j.status = "running"
+    for e in ev:
+        j.apply(e)
+    return r, j
+
+
+r_osm, _ = run(["osm"])
+r_ms, j_ms = run(["microsoft"])
+check("MS only: buildings + prefix", r_ms.total > 400 and all(b.id.startswith("MS-") and b.source == "microsoft" for b in r_ms.buildings), r_ms.total)
+check("MS only: manifest from newest README link", README_NEW_USED if (README_NEW_USED := any(c == fo.README_NEW for c in dl_calls)) else False)
+check("MS only: old release not touched", fo.README_OLD not in dl_calls)
+check("MS only: both tile files downloaded", sum(1 for c in dl_calls if "/data/Egypt/" in c) == 2, dl_calls)
+check("MS only: confidence + height kept", any(b.confidence == 0.4 for b in r_ms.buildings) and any(b.height_m == 6.5 for b in r_ms.buildings))
+check("MS only: source state done", j_ms.sources["microsoft"].state == "done" and "osm" not in j_ms.sources)
+check("MS only: all inside AOI", all(30.93 <= b.centroid[0] <= 31.0 and 30.43 <= b.centroid[1] <= 30.50 for b in r_ms.buildings))
+n_dl = len(dl_calls)
+r_ms2, _ = run(["microsoft"])
+check("MS rerun: served from cache", len(dl_calls) == n_dl and r_ms2.total == r_ms.total, (len(dl_calls), n_dl))
+r_lo, _ = run(["microsoft"], {"min_conf": 0.5})
+check("MS min_conf drops the guesses", 0 < r_lo.total < r_ms.total, (r_lo.total, r_ms.total))
+
+r_all, j_all = run(["osm", "microsoft"])
+dups = r_all.duplicates
+check("both: merged total < sum", r_all.total < r_osm.total + r_ms.total, (r_all.total, r_osm.total, r_ms.total))
+check("both: from both sources", {b.source for b in r_all.buildings} == {"osm", "microsoft"})
+check("both: OSM wins overlaps (all OSM kept)", sum(1 for b in r_all.buildings if b.source == "osm") == r_osm.total)
+check("both: step log mentions merge", any("دُمج" in l[2] for l in j_all.log), [l[2] for l in j_all.log][-4:])
+check("both: two source rows", set(j_all.sources) == {"osm", "microsoft"} and all(s.state == "done" for s in j_all.sources.values()))
+check("both: ids unique", len({b.id for b in r_all.buildings}) == r_all.total)
+r_keep, _ = run(["osm", "microsoft"], {"merge_index": 2})
+check("both: 'keep all' = sum", r_keep.total == r_osm.total + r_ms.total, (r_keep.total, r_osm.total, r_ms.total))
+r_pri, _ = run(["osm", "microsoft"], {"merge_index": 1})
+check("both: priority to Microsoft keeps all MS", sum(1 for b in r_pri.buildings if b.source == "microsoft") == r_ms.total)
+st2 = stats.compute_stats(r_all)
+check("stats by source", {k for k, _, _ in st2.by_source} == {"osm", "microsoft"} and sum(c for _, _, c in st2.by_source) == r_all.total)
+
+# failures
+try:
+    extract.run_extraction(extract.Request(aoi2, dict(base_cfg), ["microsoft"], "x", tempfile.mkdtemp()), None, lambda e: None,
+                           download=fo.make_downloader(routes, microsoft.README_URL, fail=lambda u: True), sleep=lambda s: None)
+    check("MS network down raises", False)
+except extract.ExtractionError as exc:
+    check("MS network down raises", "بيانات Microsoft" in str(exc), str(exc))
+ev3 = []
+no_readme = {k: v for k, v in routes.items() if k != "README"}
+no_readme[microsoft.FALLBACK_MANIFEST] = routes[fo.README_NEW]
+r3 = extract.run_extraction(extract.Request(aoi2, dict(base_cfg), ["microsoft"], "x", tempfile.mkdtemp()), None, ev3.append,
+                            download=fo.make_downloader(no_readme, microsoft.README_URL), sleep=lambda s: None)
+check("README missing -> fallback manifest + warning", r3.total == r_ms.total and any("آخر فهرس معروف" in e[2] for e in ev3 if e[0] == "log"))
+far = Aoi.from_bbox(10.0, 10.0, 10.05, 10.05, "coordinates")
+ev4 = []
+r4 = extract.run_extraction(extract.Request(far, dict(base_cfg), ["microsoft"], "x", tempfile.mkdtemp()), None, ev4.append,
+                            download=downloader, sleep=lambda s: None)
+check("outside coverage -> warning, no buildings", r4.total == 0 and any("خارج نطاق التغطية" in e[2] for e in ev4 if e[0] == "log"))
+bad = dict(routes)
+bad[fo.README_NEW] = b"x,y\n1,2\n"
+try:
+    extract.run_extraction(extract.Request(aoi2, dict(base_cfg), ["microsoft"], "x", tempfile.mkdtemp()), None, lambda e: None,
+                           download=fo.make_downloader(bad, microsoft.README_URL), sleep=lambda s: None)
+    check("unexpected manifest raises", False)
+except extract.ExtractionError as exc:
+    check("unexpected manifest raises", "بصيغة غير متوقعة" in str(exc), str(exc))
+
+
+# =========================================================================== Google Open Buildings
+from geobuildings_explorer.core import google, s2  # noqa: E402
+
+google.BUCKET = fo.BASE + "/open-buildings-data/v3/"       # keep the tests off the real internet
+check("S2: AOI inside one level-6 cell", s2.tokens_for_ring(aoi2.ring, 6) == ["1459"], s2.tokens_for_ring(aoi2.ring, 6))
+two = Aoi.from_bbox(30.12, 30.43, 30.19, 30.50, "coordinates", "حدّ خلية")
+check("S2: AOI across a cell edge needs 2 cells", set(s2.tokens_for_ring(two.ring, 6)) == {"145f", "1459"}, s2.tokens_for_ring(two.ring, 6))
+check("urls: no-header file first, then the header file",
+      google.urls_for("1459") == [fo.BASE + "/open-buildings-data/v3/polygons_s2_level_6_gzip_no_header/1459_buildings.csv.gz",
+                                  fo.BASE + "/open-buildings-data/v3/polygons_s2_level_6_gzip/1459_buildings.csv.gz"])
+p1 = google.parse_wkt("POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))")
+check("wkt polygon", len(p1) == 1 and len(p1[0]) == 1 and p1[0][0] == [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], p1)
+p2 = google.parse_wkt("POLYGON((0 0, 4 0, 4 4, 0 4, 0 0),(1 1, 2 1, 2 2, 1 2, 1 1))")
+check("wkt hole", len(p2) == 1 and len(p2[0]) == 2 and len(p2[0][1]) == 4, p2)
+p3 = google.parse_wkt("MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)),((5 5, 6 5, 6 6, 5 6, 5 5),(5.2 5.2, 5.4 5.2, 5.4 5.4, 5.2 5.2)))")
+check("wkt multipolygon", len(p3) == 2 and len(p3[0]) == 1 and len(p3[1]) == 2, p3)
+check("wkt garbage", google.parse_wkt("POINT(1 2)") == [] and google.parse_wkt("not wkt") == [] and google.parse_wkt("") == [])
+check("wkt degenerate ring dropped", google.parse_wkt("POLYGON((0 0, 1 1, 0 0))") == [])
+
+gwin = (30.93, 30.43, 31.0, 30.50)
+gfiles = fo.google_files(gwin)
+check("fake google: one cell for the window", list(gfiles) == ["1459"], list(gfiles))
+gdir = tempfile.mkdtemp()
+for header in (False, True):
+    gp = os.path.join(gdir, "g%d.csv.gz" % header)
+    with open(gp, "wb") as fh:
+        fh.write(fo.google_bytes(gfiles["1459"], header))
+    items = list(google.iter_file(gp, "1459", gwin))
+    check("iter_file (header=%s): lattice houses only" % header, 400 < len(items) < len(gfiles["1459"])
+          and all(b.source == "google" and 0.65 <= b.conf <= 1 and b.id.startswith("7GFAKE") for b in items), len(items))
+    if header:
+        n_header = len(items)
+    else:
+        n_plain = len(items)
+check("iter_file: header and header-less files give the same buildings", n_header == n_plain, (n_header, n_plain))
+check("iter_file: decoys and broken rows skipped", n_plain == len(gfiles["1459"]) - 3, (n_plain, len(gfiles["1459"])))
+
+groutes = dict(fo.google_routes(gwin, fo.BASE))
+groutes.update(routes)                                   # Microsoft + Google served by the same fake host
+g_calls = []
+gdl = fo.make_downloader(groutes, microsoft.README_URL, g_calls)
+gcache = tempfile.mkdtemp()
+
+
+def grun(sources, cfg=None, aoi=aoi2, dl=None, cache=None, **kw):
+    ev = []
+    req = extract.Request(aoi, dict(base_cfg, **(cfg or {})), sources, "اختبار Google", cache or gcache)
+    r = extract.run_extraction(req, fo_osm, ev.append, download=dl or gdl, sleep=lambda s: None, **kw)
+    j = JobState("x")
+    j.status = "running"
+    for e in ev:
+        j.apply(e)
+    return r, j, ev
+
+
+r_g, j_g, ev_g = grun(["google"])
+check("Google only: buildings, prefix and source", r_g.total > 400 and all(b.id.startswith("GG-") and b.source == "google" for b in r_g.buildings), r_g.total)
+check("Google only: confidence kept in range", all(b.confidence is not None and 0.65 <= b.confidence <= 1 for b in r_g.buildings))
+check("Google only: source state done", j_g.sources["google"].state == "done" and set(j_g.sources) == {"google"}, {k: v.state for k, v in j_g.sources.items()})
+check("Google only: one cell file downloaded", len(g_calls) == 1 and "no_header" in g_calls[0], g_calls)
+check("Google only: no OSM fetch needed", not any(e[0] == "source" and e[1] == "osm" for e in ev_g))
+n_calls = len(g_calls)
+r_g2, _, _ = grun(["google"])
+check("Google cache reuse: no new download", len(g_calls) == n_calls and r_g2.total == r_g.total, (len(g_calls), n_calls))
+r_gc, _, _ = grun(["google"], {"min_conf": 0.7})
+check("min_conf applies to Google (0.66 dropped)", 0 < r_gc.total < r_g.total and all(b.confidence >= 0.7 for b in r_gc.buildings), (r_gc.total, r_g.total))
+nc = tempfile.mkdtemp()
+grun(["google"], {"use_cache": False}, cache=nc)
+left = [f for r_, d_, fs in os.walk(nc) for f in fs]
+check("use_cache off: cell file removed afterwards", not left, left)
+
+# header-layout only: the first URL answers 404, the second one works
+hroutes = dict(fo.google_routes(gwin, fo.BASE, header_layout=True))
+h_calls = []
+r_h, _, _ = grun(["google"], cache=tempfile.mkdtemp(), dl=fo.make_downloader(hroutes, microsoft.README_URL, h_calls))
+check("header layout fallback", r_h.total == r_g.total and len(h_calls) == 2 and "no_header" in h_calls[0] and "no_header" not in h_calls[1], (r_h.total, h_calls))
+
+# a cell with no file at all -> warning, no failure
+ev_m = []
+r_m = extract.run_extraction(extract.Request(aoi2, dict(base_cfg), ["google"], "x", tempfile.mkdtemp()), None, ev_m.append,
+                             download=fo.make_downloader({}, microsoft.README_URL), sleep=lambda s: None)
+msgs = [e[2] for e in ev_m if e[0] == "log"]
+check("missing cell -> warning, empty result", r_m.total == 0 and any("لا توجد بيانات للخلية" in m for m in msgs) and any("قد يكون عنوان الملفات" in m for m in msgs), msgs)
+
+# two cells: one present, one missing
+t2 = s2.tokens_for_ring(two.ring, 6)
+tw_routes = dict(fo.google_routes((30.12, 30.43, 30.19, 30.50), fo.BASE))
+check("two-cell fake: both cells served", len(tw_routes) == 2, list(tw_routes))
+r_tw, _, ev_tw = grun(["google"], aoi=two, cache=tempfile.mkdtemp(), dl=fo.make_downloader(tw_routes, microsoft.README_URL))
+check("two cells: both processed", r_tw.total > 400 and sum(1 for e in ev_tw if e[0] == "log" and "اكتملت معالجة الخلية" in e[2]) == 2, r_tw.total)
+one_gone = {u: b for u, b in tw_routes.items() if "145f" not in u}
+r_tg, _, ev_tg = grun(["google"], aoi=two, cache=tempfile.mkdtemp(), dl=fo.make_downloader(one_gone, microsoft.README_URL))
+check("two cells, one missing: partial result + warning", 0 < r_tg.total < r_tw.total and any("لا توجد بيانات" in e[2] for e in ev_tg if e[0] == "log"), (r_tg.total, r_tw.total))
+
+# network failure and size guard
+g_fail_calls = []
+try:
+    grun(["google"], cache=tempfile.mkdtemp(), dl=fo.make_downloader(groutes, microsoft.README_URL, g_fail_calls, fail=lambda u: "level_6" in u))
+    check("Google network failure raises", False)
+except extract.ExtractionError as exc:
+    check("Google network failure raises", "بيانات Google" in str(exc) and len(g_fail_calls) == 3, (str(exc), len(g_fail_calls)))
+big_calls = []
+
+
+def too_big(url, dest, on_progress, max_bytes=None):
+    big_calls.append(max_bytes)
+    raise osm.FetchError("حجم الملف كبير جداً (2000 ميغابايت)؛ صغّر المنطقة أو استخدم مصدراً آخر.", False)
+
+
+try:
+    grun(["google"], cache=tempfile.mkdtemp(), dl=too_big)
+    check("oversize file raises", False)
+except extract.ExtractionError as exc:
+    check("oversize file raises", "كبير" in str(exc) and len(big_calls) == 1 and big_calls[0] == extract.MAX_GOOGLE_FILE_MB * 1_000_000, (str(exc), big_calls))
+huge = Aoi.from_bbox(27.0, 27.0, 33.0, 31.0, "preset")
+try:
+    grun(["google"], aoi=huge, cache=tempfile.mkdtemp())
+    check("too many Google cells", False)
+except extract.ExtractionError as exc:
+    check("too many Google cells", "ملف بيانات من Google" in str(exc), str(exc))
+
+# all three sources and the merge strategies
+r_3, j_3, _ = grun(["osm", "microsoft", "google"])
+kinds = {b.source for b in r_3.buildings}
+check("three sources: all contribute", kinds == {"osm", "microsoft", "google"} and set(j_3.sources) == {"osm", "microsoft", "google"}, kinds)
+check("three sources: all rows done", all(v.state == "done" for v in j_3.sources.values()))
+r_two, _, _ = grun(["osm", "microsoft"])
+check("three sources: Google adds only its non-overlapping houses", r_two.total < r_3.total < r_two.total + r_g.total, (r_two.total, r_3.total, r_g.total))
+check("three sources: duplicates counted", r_3.duplicates > r_two.duplicates, (r_3.duplicates, r_two.duplicates))
+osm_n = sum(1 for b in r_3.buildings if b.source == "osm")
+check("recommended merge keeps every OSM house", osm_n == len([b for b in r_osm.buildings]), (osm_n, r_osm.total))
+r_k3, _, _ = grun(["osm", "microsoft", "google"], {"merge_index": 2})
+check("keep-all merge = sum of the three", r_k3.total == r_osm.total + r_ms.total + r_g.total, (r_k3.total, r_osm.total, r_ms.total, r_g.total))
+r_p3, _, _ = grun(["osm", "microsoft", "google"], {"merge_index": 1})
+check("priority Microsoft>Google>OSM keeps all Microsoft", sum(1 for b in r_p3.buildings if b.source == "microsoft") == r_ms.total)
+check("priority: Google beats OSM", sum(1 for b in r_p3.buildings if b.source == "google") >= sum(1 for b in r_3.buildings if b.source == "google"))
+sb = stats.compute_stats(r_3)
+check("stats: three sources", {k for k, _, _ in sb.by_source} == {"osm", "microsoft", "google"} and sum(c for _, _, c in sb.by_source) == r_3.total)
+cancel_n = [0]
+
+
+def cancel_g():
+    cancel_n[0] += 1
+    return cancel_n[0] > 3
+
+
+try:
+    grun(["google"], cache=tempfile.mkdtemp(), cancelled=cancel_g)
+    check("Google cancel raises", False)
+except osm.Cancelled:
+    check("Google cancel raises", True)
+
+
+# =========================================================================== OpenStreetMap: quick probe, one-request mode, pacing
+import time as _time  # noqa: E402
+from urllib.parse import unquote as _unquote  # noqa: E402
+
+check("count_from_doc total", osm.count_from_doc({"elements": [{"type": "count", "tags": {"total": "12", "ways": "9", "relations": "3"}}]}) == 12)
+check("count_from_doc ways+relations", osm.count_from_doc({"elements": [{"type": "count", "tags": {"ways": "9", "relations": "3"}}]}) == 12)
+check("count_from_doc not a count answer", osm.count_from_doc({"elements": []}) is None and osm.count_from_doc({"elements": [{"type": "count", "tags": {"total": "x"}}]}) is None)
+check("query_timeout", osm.query_timeout(osm.build_query(1, 2, 3, 4)) == osm.TILE_TIMEOUT and osm.query_timeout(osm.build_count_query(1, 2, 3, 4)) == osm.COUNT_TIMEOUT)
+check("count query asks for out count", "out count;" in osm.build_count_query(30, 31, 31, 32) and "out body geom" not in osm.build_count_query(30, 31, 31, 32))
+
+extract.PROBE_MIN_TILES = 3
+q_calls = []
+sleeps = []
+
+
+def counting(handler):
+    def fetch(url, body):
+        q_calls.append(_unquote(body.decode()[5:]))
+        return handler(url, body)
+    return fetch
+
+
+def orun(handler, cfg=None, aoi=aoi2, sleep=lambda x: sleeps.append(x)):
+    q_calls.clear()
+    ev = []
+    req = extract.Request(aoi, dict(base_cfg, use_cache=False, **(cfg or {})), ["osm"], "x", tempfile.mkdtemp())
+    r = extract.run_extraction(req, counting(handler), ev.append, sleep=sleep)
+    return r, [e[2] for e in ev if e[0] == "log"]
+
+
+n_tiles = len(osm.tiles_for_ring(aoi2.ring))
+r_empty, logs = orun(fo.fake_overpass_empty)
+check("empty area: one request instead of one per tile", n_tiles >= 3 and len(q_calls) == 1 and "out count" in q_calls[0] and r_empty.total == 0, (n_tiles, len(q_calls)))
+check("empty area: says so", any("لا توجد مبانٍ مسجّلة" in m for m in logs), logs)
+r_sparse, logs = orun(fake_overpass)
+check("sparse area: count + one whole-area request", len(q_calls) == 2 and "out count" in q_calls[0] and "out body geom" in q_calls[1], q_calls)
+check("sparse area: same buildings as the tile loop", r_sparse.total == r_osm.total and r_sparse.total > 400, (r_sparse.total, r_osm.total))
+check("sparse area: says one request", any("بطلب واحد" in m for m in logs), logs)
+extract.SINGLE_MAX_BUILDINGS = 100
+r_dense, logs = orun(fake_overpass)
+check("dense area: count then tiles", len(q_calls) == 1 + n_tiles and r_dense.total == r_osm.total, (len(q_calls), n_tiles, r_dense.total))
+extract.SINGLE_MAX_BUILDINGS = 20000
+
+
+def probe_down(url, body):
+    if "out count" in _unquote(body.decode()[5:]):
+        raise osm.FetchError("timeout", True)
+    return fake_overpass(url, body)
+
+
+r_pd, logs = orun(probe_down)
+check("probe failure: warns and falls back to tiles", r_pd.total == r_osm.total and any("تعذّر الفحص السريع" in m for m in logs), (r_pd.total, logs))
+check("probe tries only twice", sum(1 for c in q_calls if "out count" in c) == 2, len(q_calls))
+
+
+def single_down(url, body):
+    q = _unquote(body.decode()[5:])
+    if "timeout:%d" % osm.SINGLE_TIMEOUT in q:
+        raise osm.FetchError("timeout", True)
+    return fake_overpass(url, body)
+
+
+r_sd, logs = orun(single_down)
+check("one-request failure: falls back to tiles", r_sd.total == r_osm.total and any("فشل الطلب الواحد" in m for m in logs), (r_sd.total, logs))
+two_tiles = Aoi.from_bbox(30.93, 30.43, 31.0, 30.46, "coordinates", "بلاطتان")
+check("small areas skip the probe", len(osm.tiles_for_ring(two_tiles.ring)) < 3)
+r_small, _ = orun(fake_overpass, aoi=two_tiles)
+check("small area: tiles only, no count", all("out count" not in c for c in q_calls) and len(q_calls) == len(osm.tiles_for_ring(two_tiles.ring)), q_calls)
+sleeps.clear()
+orun(fo.fake_overpass_empty, aoi=Aoi.from_bbox(30.93, 30.43, 31.0, 30.50, "coordinates", "x"))
+extract.SINGLE_MAX_BUILDINGS = 0
+orun(fake_overpass)
+extract.SINGLE_MAX_BUILDINGS = 20000
+check("requests are paced (fast server -> short sleeps, never more than the gap)", sleeps and all(0 < x <= extract.MIN_REQUEST_GAP for x in sleeps), sleeps[:5])
+
+extract.WAIT_NOTICE_S = 0.05
+
+
+def slow(url, body):
+    _time.sleep(0.3)
+    return fo.fake_overpass_empty(url, body)
+
+
+_, logs = orun(slow)
+check("slow server: waiting notices are logged", sum(1 for m in logs if "ما زلنا ننتظر" in m) >= 2, logs)
+extract.WAIT_NOTICE_S = 20.0
+extract.PROBE_MIN_TILES = 10 ** 6
+
+
+# =========================================================================== download meter
+class _FakeCtx:
+    def __init__(self):
+        self.lines = []
+
+    def log(self, level, text):
+        self.lines.append(text)
+
+
+extract.METER_MIN_S = 0.0
+fc = _FakeCtx()
+meter = extract._Meter(fc, "Google", "الخلية 1 من 2")
+for got in (0, 5_000_000, 20_000_000, 40_000_000, 100_000_000, 100_000_000):
+    meter(got, 100_000_000)
+    _time.sleep(0.01)
+check("meter: announces the size once", sum(1 for t in fc.lines if "حجم الملف نحو 100 ميغابايت" in t) == 1, fc.lines)
+check("meter: one line per 10% step, with speed and time left", 2 <= len([t for t in fc.lines if "تم تنزيل" in t]) <= 5 and all("ميغابايت/ث" in t and "المتبقي" in t for t in fc.lines if "تم تنزيل" in t), fc.lines)
+check("meter: never says 100% before the end", not any("تم تنزيل 100" in t for t in fc.lines), fc.lines)
+check("meter: silent for small files", (lambda c: (extract._Meter(c, "Microsoft", "x")(1000, 2000), c.lines)[1])(_FakeCtx()) == [])
+check("duration words", extract._duration(30) == "نحو 30 ثانية" and extract._duration(300) == "نحو 5 دقيقة" and extract._duration(7200) == "نحو 2.0 ساعة", (extract._duration(30), extract._duration(300), extract._duration(7200)))
+extract.METER_MIN_S = 2.0
+
+# a data file that arrives already decompressed (Content-Encoding) still reads
+import gzip as _gz  # noqa: E402
+plain = os.path.join(tempfile.mkdtemp(), "plain.csv")
+with _gz.open(os.path.join(gdir, "g0.csv.gz"), "rb") as src, open(plain, "wb") as dst:
+    dst.write(src.read())
+check("Google: plain (not gzip) file reads the same", len(list(google.iter_file(plain, "1459", gwin))) == n_plain)
+ms_dir = tempfile.mkdtemp()
+ms_raw = fo.ms_file(qks[0], window, fo._bounds(qks[0]))
+ms_gz_path, ms_plain = os.path.join(ms_dir, "ms.csv.gz"), os.path.join(ms_dir, "ms.csv")
+open(ms_gz_path, "wb").write(ms_raw)
+open(ms_plain, "wb").write(_gz.decompress(ms_raw))
+n_ms_gz = len(list(microsoft.iter_file(ms_gz_path, qks[0], window)))
+check("Microsoft: plain (not gzip) file reads the same", n_ms_gz > 100 and len(list(microsoft.iter_file(ms_plain, qks[0], window))) == n_ms_gz, n_ms_gz)
+
+
+# =========================================================================== Overpass: what failing servers say, busy servers, partial results
+def always(body):
+    seen = []
+
+    def fetch(url, b):
+        seen.append(url)
+        if isinstance(body, Exception):
+            raise body
+        return body
+    return fetch, seen
+
+
+def attempts(fetch, tries=5):
+    sl, rs = [], []
+    try:
+        osm.fetch_overpass(fetch, "q", tries=tries, sleep=sl.append, on_retry=lambda *a: rs.append(a))
+        err = None
+    except osm.FetchError as exc:
+        err = str(exc)
+    return err, sl, rs
+
+
+f_empty, seen_e = always(b"")
+err, sl, rs = attempts(f_empty)
+check("empty answer is named", err and "ردّ فارغ" in err and len(seen_e) == 5, err)
+check("endpoints are tried in turn", seen_e[:4] == osm.OVERPASS_ENDPOINTS[:4] and seen_e[4] == osm.OVERPASS_ENDPOINTS[0], seen_e)
+check("a non-busy bad answer backs off normally", sl == [min(2 ** i * osm.BACKOFF_BASE, 15) for i in range(4)], sl)
+f_busy, _ = always(b"<html><body><p>The server is probably too busy to handle your request.</p></body></html>")
+err, sl, rs = attempts(f_busy)
+check("busy page: shown without tags", err and "too busy" in err and "<" not in err, err)
+check("busy: other servers at once, cool-down only after a full round", sl == [0.0, 0.0, 0.0, osm.BUSY_WAIT_FACTOR * osm.BACKOFF_BASE], sl)
+busy429 = osm.FetchError("الخادم مشغول (429)", True)
+busy429.status = 429
+f429, _ = always(busy429)
+err, sl, rs = attempts(f429)
+check("HTTP 429 is treated as busy", sl == [0.0, 0.0, 0.0, osm.BUSY_WAIT_FACTOR * osm.BACKOFF_BASE] and "429" in err, (sl, err))
+f_dead, _ = always(osm.FetchError("تعذّر الاتصال بالشبكة", True))
+err, sl, rs = attempts(f_dead)
+check("no network: normal back-off, server named", sl == [min(2 ** i * osm.BACKOFF_BASE, 15) for i in range(4)] and "—" in err, (sl, err))
+f_hard, seen_h = always(osm.FetchError("الوصول مرفوض (403)", False))
+err, sl, rs = attempts(f_hard)
+check("non-retriable error stops at once", len(seen_h) == 1 and not sl, (seen_h, sl))
+check("describe_body flattens html", osm.describe_body(b"<h1>Hi</h1>\n  <p>there   you</p>") == "Hi there you")
+
+# one source failing does not throw the others away; OSM goes first
+extract.PROBE_MIN_TILES = 10 ** 6
+
+
+def osm_down(u, b):
+    raise osm.FetchError("timeout", True)
+
+
+def prun(sources, fetcher, dl=None):
+    ev = []
+    req = extract.Request(aoi2, dict(base_cfg), sources, "جزئي", tempfile.mkdtemp())
+    r = extract.run_extraction(req, fetcher, ev.append, download=dl or downloader, sleep=lambda s: None)
+    j = JobState("x")
+    j.status = "running"
+    for e in ev:
+        j.apply(e)
+    return r, j, ev
+
+
+r_part, j_part, ev_part = prun(["osm", "microsoft"], osm_down)
+check("partial: result from the surviving source", r_part.total == r_ms.total and {b.source for b in r_part.buildings} == {"microsoft"}, r_part.total)
+check("partial: failed source recorded", r_part.failed_sources == ("osm",) and j_part.sources["osm"].state == "failed" and j_part.sources["microsoft"].state == "done", (r_part.failed_sources, {k: v.state for k, v in j_part.sources.items()}))
+logs_part = [(e[1], e[2]) for e in ev_part if e[0] == "log"]
+check("partial: error and warning logged, note in summary", any(l == "error" and "OpenStreetMap" in t for l, t in logs_part) and any("سأتابع بالمصادر الأخرى" in t for _, t in logs_part) and any("تنبيه" in t for _, t in logs_part), logs_part[-6:])
+order = [e[1] for e in ev_part if e[0] == "source" and e[3] == "running"]
+check("OSM is processed before the big downloads", order[:2] == ["osm", "microsoft"], order)
+try:
+    prun(["osm", "microsoft"], osm_down, dl=fo.make_downloader({}, microsoft.README_URL, fail=lambda u: True))
+    check("all sources failing raises", False)
+except extract.ExtractionError as exc:
+    check("all sources failing raises, with every reason", "أي مصدر" in str(exc) and "OpenStreetMap" in str(exc) and "Microsoft" in str(exc), str(exc))
+r_ok, j_ok, _ = prun(["osm", "microsoft"], fake_overpass)
+check("no failures: nothing flagged", r_ok.failed_sources == () and all(s.state == "done" for s in j_ok.sources.values()))
+
+
+# =========================================================================== map tiles (satellite background)
+from geobuildings_explorer.core import tiles as tm  # noqa: E402
+
+check("merc: origin", abs(tm.merc_x(0)) < 1e-9 and abs(tm.merc_y(0)) < 1e-9)
+check("merc: world edge", abs(tm.merc_x(180) - tm.HALF) < 1e-6 and abs(tm.merc_y(tm.MAX_LAT) - tm.HALF) < 1)
+check("tile_of: standard values", tm.tile_of(0.0001, 0.0001, 1) == (1, 0) and tm.tile_of(-0.0001, -0.0001, 1) == (0, 1) and tm.tile_of(-179.99, 84, 0) == (0, 0))
+import math as _m  # noqa: E402
+_n12 = 2 ** 12
+check("tile_of: matches the slippy-map formula (Cairo, z12)",
+      tm.tile_of(31.2357, 30.0444, 12) == (int((31.2357 + 180) / 360 * _n12), int((1 - _m.asinh(_m.tan(_m.radians(30.0444))) / _m.pi) / 2 * _n12)) == (2403, 1689),
+      tm.tile_of(31.2357, 30.0444, 12))
+_bad = [(lo, la, z) for z in (3, 9, 14, 19) for lo in (-179.9, -31.7, 0.0, 31.2, 179.9) for la in (-80.0, -30.0, 0.0, 30.04, 80.0)
+        if tm.tile_of(lo, la, z) != (int((lo + 180) / 360 * 2 ** z), int((1 - _m.asinh(_m.tan(_m.radians(la))) / _m.pi) / 2 * 2 ** z))]
+check("tile_of: 100 points x zooms agree with the slippy-map formula", not _bad, _bad[:3])
+tz = 15
+tx, ty = tm.tile_of(31.0, 30.45, tz)
+ox, oy = tm.tile_origin(tz, tx, ty)
+check("tile_origin contains the point", ox <= tm.merc_x(31.0) < ox + tm.tile_size(tz) and oy - tm.tile_size(tz) < tm.merc_y(30.45) <= oy)
+check("tiles_in_view: one tile when inside", tm.tiles_in_view(tz, ox + 10, oy - tm.tile_size(tz) + 10, ox + 20, oy - 10) == [(tx, ty)])
+check("tiles_in_view: 2x2 across a corner", sorted(tm.tiles_in_view(tz, ox - 5, oy - 5, ox + 5, oy + 5)) == sorted([(tx - 1, ty - 1), (tx, ty - 1), (tx - 1, ty), (tx, ty)]), tm.tiles_in_view(tz, ox - 5, oy - 5, ox + 5, oy + 5))
+check("tiles_in_view: clamped to the world", all(0 <= a < 4 and 0 <= b < 4 for a, b in tm.tiles_in_view(2, -3e7, -3e7, 3e7, 3e7)) and len(tm.tiles_in_view(2, -3e7, -3e7, 3e7, 3e7)) == 16)
+check("choose_zoom: 1 px per 38 m -> z12ish", tm.choose_zoom(1 / 38.2) == 12 and tm.choose_zoom(1 / 38.2, 2.0) == 13 and tm.choose_zoom(10, 1.0) == 19 and tm.choose_zoom(1e-9) == 2)
+check("ancestors", list(tm.ancestors(15, 20001, 13003, 2)) == [(14, 10000, 6501, 1), (13, 5000, 3250, 2)] and list(tm.ancestors(1, 1, 1, 3)) == [(0, 0, 0, 1)], list(tm.ancestors(15, 20001, 13003, 2)))
+check("fill_url", tm.fill_url("https://h/{z}/{y}/{x}", 5, 7, 9) == "https://h/5/9/7")
+
+print("unit_core: %d passed, %d failed" % (PASS, FAIL))
+sys.exit(1 if FAIL else 0)
