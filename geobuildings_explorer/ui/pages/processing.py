@@ -6,6 +6,7 @@ from ..footprint_map import FootprintMap
 from ..theme import C
 from ..widgets import IconBadge, SectionCard, chip, clear_layout, hbox, label, set_chip, vbox
 from .base import Dot, Page, SourceList, fact
+from ...core.i18n import tr
 
 LEVEL = {"info": C.MICROSOFT, "success": C.SUCCESS, "warning": C.WARNING, "error": C.DANGER}
 STATUS_TONE = {"running": "teal", "done": "success", "stopped": "warning", "failed": "danger", "idle": "info"}
@@ -21,7 +22,7 @@ class StepRow(QFrame):
         self.icon = IconBadge("clock", C.MUTE, 34, 17)
         lay.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
         col = vbox(spacing=1)
-        self.title = label("%d. %s" % (index, step.title), "h3")
+        self.title = label("%d. %s" % (index, tr(step.title)), "h3")
         col.addWidget(self.title)
         col.addWidget(label(step.detail, "small", wrap=True))
         lay.addLayout(col, 1)
@@ -43,7 +44,7 @@ class StepRow(QFrame):
             self.icon._color = C.MUTE
             self.icon.set_icon("clock")
         self.title.setStyleSheet("QLabel { color: %s; }" % (C.MUTE if state == "pending" else C.TEXT))
-        self.duration.setText("%d%%" % round(step.progress * 100) if state == "running" and job_running else step.duration)
+        self.duration.setText("%d%%" % round(step.progress * 100) if state == "running" and job_running else tr(step.duration))
 
 
 class ProcessingPage(Page):
@@ -51,16 +52,16 @@ class ProcessingPage(Page):
         self._job = None
         self._log_len = -1
         top = hbox(spacing=16)
-        summary = SectionCard("ملخص التقدّم", "pulse", "نظرة سريعة على المهمة الجارية", C.TEAL)
+        summary = SectionCard(tr("ملخص التقدّم"), "pulse", tr("نظرة سريعة على المهمة الجارية"), C.TEAL)
         head = hbox(spacing=20)
-        self.ring = RingProgress(0.0, "التقدّم الكلي", 156)
+        self.ring = RingProgress(0.0, tr("التقدّم الكلي"), 156)
         head.addWidget(self.ring)
         col = vbox(spacing=8)
         self.status_chip = chip("", "teal")
         col.addWidget(self.status_chip, 0, Qt.AlignmentFlag.AlignLeft)  # AlignLeft = leading edge
-        f1, self.f_elapsed = fact("الوقت المنقضي", "", ltr=True)
-        f2, self.f_eta = fact("الوقت المتبقي المتوقع")
-        f3, self.f_items = fact("العناصر المعالَجة")
+        f1, self.f_elapsed = fact(tr("الوقت المنقضي"), "", ltr=True)
+        f2, self.f_eta = fact(tr("الوقت المتبقي المتوقع"))
+        f3, self.f_items = fact(tr("العناصر المعالَجة"))
         for f in (f1, f2, f3):
             col.addWidget(f)
         head.addLayout(col, 1)
@@ -69,7 +70,7 @@ class ProcessingPage(Page):
         summary.body.addWidget(self.sources)
         top.addWidget(summary, 5)
 
-        mapcard = SectionCard("المنطقة قيد المعالجة", "map", None, C.MICROSOFT)
+        mapcard = SectionCard(tr("المنطقة قيد المعالجة"), "map", None, C.MICROSOFT)
         self.map = FootprintMap(seed=7)
         self.map.setMinimumHeight(360)
         mapcard.body.addWidget(self.map, 1)
@@ -77,10 +78,10 @@ class ProcessingPage(Page):
         self.root.addLayout(top)
 
         bottom = hbox(spacing=16)
-        self.steps_card = SectionCard("مراحل المعالجة", "layers", "خمس مراحل متتابعة", C.GOOGLE)
+        self.steps_card = SectionCard(tr("مراحل المعالجة"), "layers", tr("خمس مراحل متتابعة"), C.GOOGLE)
         self.step_rows = []
         bottom.addWidget(self.steps_card, 5)
-        self.log_card = SectionCard("سجل العمليات", "code", "آخر الأحداث بحسب وقت وقوعها", C.OSM)
+        self.log_card = SectionCard(tr("سجل العمليات"), "code", tr("آخر الأحداث بحسب وقت وقوعها"), C.OSM)
         bottom.addWidget(self.log_card, 6)
         self.root.addLayout(bottom)
 
@@ -96,7 +97,7 @@ class ProcessingPage(Page):
         clear_layout(self.log_card.body)
         entries = job.log[-LOG_LINES:]
         if not entries:
-            self.log_card.body.addWidget(label("لم يبدأ أي إجراء بعد.", "muted"))
+            self.log_card.body.addWidget(label(tr("لم يبدأ أي إجراء بعد."), "muted"))
         for time, level, text in entries:
             row = hbox(spacing=10)
             t = label(time, "small", ltr=True)
@@ -116,10 +117,10 @@ class ProcessingPage(Page):
             self._rebuild_steps(job)
             self._log_len = -1
         set_chip(self.status_chip, job.status_text, STATUS_TONE[job.status])
-        self.ring.set_value(job.overall(), "التقدّم الكلي" if job.running else job.status_text)
+        self.ring.set_value(job.overall(), tr("التقدّم الكلي") if job.running else job.status_text)
         self.f_elapsed.setText(job.elapsed_text())
-        self.f_eta.setText(job.eta_text)
-        self.f_items.setText(job.processed_text)
+        self.f_eta.setText(tr(job.eta_text))
+        self.f_items.setText(tr(job.processed_text))
         self.sources.sync(job.sources)
         for row, st in zip(self.step_rows, job.steps):
             row.update_step(st, job.running)

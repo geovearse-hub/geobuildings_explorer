@@ -1,7 +1,7 @@
 """Real Host: connects the interface to QGIS (canvas tools, project layers, rubber band)."""
 from __future__ import annotations
 
-from qgis.core import QgsGeometry, QgsNetworkAccessManager, QgsProject, QgsVectorLayer
+from qgis.core import QgsGeometry, QgsNetworkAccessManager, QgsProject, QgsSettings, QgsVectorLayer
 from qgis.gui import QgsRubberBand
 from qgis.PyQt.QtCore import QTimer
 
@@ -12,6 +12,7 @@ from .geometry import POLYGON, WGS84, aoi_from_extent, aoi_from_geometry, transf
 from . import writer
 from .pipeline import ExtractionController
 from .tools import PolygonTool, RectangleTool, style_band
+from ..core.i18n import tr
 
 MAX_LAYER_FEATURES = 20000
 
@@ -41,7 +42,7 @@ class QgisHost(Host):
             try:
                 aoi = aoi_from_geometry(geometry, crs, mode)
             except Exception as exc:  # noqa: BLE001 - report instead of crashing QGIS
-                self._warn("تعذّر قياس المنطقة: %s" % exc)
+                self._warn(tr("تعذّر قياس المنطقة: %s") % exc)
                 on_cancel()
                 return
             QTimer.singleShot(0, lambda: on_done(aoi))
@@ -102,6 +103,12 @@ class QgisHost(Host):
             return aoi_from_geometry(merged, layer.crs(), "layer", layer.name()), None
         except Exception:  # noqa: BLE001
             return None, terms.LAYER_EMPTY
+
+    def locale_name(self):
+        settings = QgsSettings()
+        if settings.value("locale/overrideFlag", False, type=bool):
+            return str(settings.value("locale/userLocale", ""))
+        return ""
 
     def network_manager(self):
         return QgsNetworkAccessManager.instance()

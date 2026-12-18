@@ -18,6 +18,7 @@ from . import google, merge, microsoft, osm, s2
 from .aoi import Aoi
 from .geom import polygon_area_m2, point_in_ring, ring_centroid, ring_perimeter_m, simplify_ring
 from .stats import Building, ResultSet
+from .i18n import tr
 
 MAX_TILES = 400
 MAX_MS_FILES = 12
@@ -107,7 +108,7 @@ class _Ctx:
             raise osm.Cancelled()
 
     def retry_logger(self, label: str):
-        return lambda attempt, tries, why: self.log("warning", "%s: تعذّر الطلب (%s)؛ المحاولة %d من %d." % (label, str(why)[:150], attempt, tries))
+        return lambda attempt, tries, why: self.log("warning", tr("%s: تعذّر الطلب (%s)؛ المحاولة %d من %d.") % (label, str(why)[:150], attempt, tries))
 
     def source(self, kind: str, state: str, progress: float, total: int = 0) -> None:
         self.emit(("source", kind, NAMES[kind], state, progress, total))
@@ -128,7 +129,7 @@ class _Waiting:
         waited = 0.0
         while not self.stop.wait(WAIT_NOTICE_S):
             waited += WAIT_NOTICE_S
-            self.ctx.log("info", "%s (%d ثانية)." % (self.text, round(waited)))
+            self.ctx.log("info", tr("%s (%d ثانية).") % (self.text, round(waited)))
 
     def __exit__(self, *exc) -> None:
         self.stop.set()
@@ -144,7 +145,7 @@ def _extract_osm(ctx: _Ctx, fetcher: osm.Fetcher, tiles, progress: Callable[[flo
         if wait > 0:
             ctx.sleep(wait)
         try:
-            with _Waiting(ctx, "OpenStreetMap: ما زلنا ننتظر ردّ الخادم على " + what):
+            with _Waiting(ctx, tr("OpenStreetMap: ما زلنا ننتظر ردّ الخادم على ") + what):
                 return osm.fetch_query(fetcher, query, cache, tries=tries, sleep=ctx.sleep, on_retry=ctx.retry_logger("OpenStreetMap"), cancelled=ctx.cancelled)
         finally:
             last_request[0] = time.monotonic()
@@ -153,18 +154,18 @@ def _extract_osm(ctx: _Ctx, fetcher: osm.Fetcher, tiles, progress: Callable[[flo
         w, s, e, n = ctx.req.aoi.bbox
         count = None
         try:
-            count = osm.count_from_doc(ask(osm.build_count_query(s, w, n, e), "سؤال العدد", tries=2))
+            count = osm.count_from_doc(ask(osm.build_count_query(s, w, n, e), tr("سؤال العدد"), tries=2))
         except osm.FetchError as exc:
-            ctx.log("warning", "OpenStreetMap: تعذّر الفحص السريع للمنطقة (%s)، سأنزّل البلاطات مباشرة." % str(exc)[:60])
+            ctx.log("warning", tr("OpenStreetMap: تعذّر الفحص السريع للمنطقة (%s)، سأنزّل البلاطات مباشرة.") % str(exc)[:60])
         if count == 0:
-            ctx.log("info", "OpenStreetMap: لا توجد مبانٍ مسجّلة في هذه المنطقة (فحص سريع بطلب واحد بدل %d بلاطة)." % len(tiles))
+            ctx.log("info", tr("OpenStreetMap: لا توجد مبانٍ مسجّلة في هذه المنطقة (فحص سريع بطلب واحد بدل %d بلاطة).") % len(tiles))
             progress(1.0)
             ctx.source("osm", "running", 1.0, 0)
             return []
         if count is not None and count <= SINGLE_MAX_BUILDINGS:
-            ctx.log("info", "OpenStreetMap: نحو %s مبنى فقط، سأنزّل المنطقة كلها بطلب واحد." % format(count, ","))
+            ctx.log("info", tr("OpenStreetMap: نحو %s مبنى فقط، سأنزّل المنطقة كلها بطلب واحد.") % format(count, ","))
             try:
-                doc = ask(osm.build_query(s, w, n, e, osm.SINGLE_TIMEOUT), "تنزيل المنطقة")
+                doc = ask(osm.build_query(s, w, n, e, osm.SINGLE_TIMEOUT), tr("تنزيل المنطقة"))
                 for rb in osm.parse_overpass(doc):
                     b = f(rb)
                     if b is not None:
@@ -173,20 +174,20 @@ def _extract_osm(ctx: _Ctx, fetcher: osm.Fetcher, tiles, progress: Callable[[flo
                 ctx.source("osm", "running", 1.0, len(kept))
                 return kept
             except osm.FetchError as exc:
-                ctx.log("warning", "OpenStreetMap: فشل الطلب الواحد (%s)، سأنزّل بلاطة بلاطة." % str(exc)[:60])
+                ctx.log("warning", tr("OpenStreetMap: فشل الطلب الواحد (%s)، سأنزّل بلاطة بلاطة.") % str(exc)[:60])
         elif count is not None:
-            ctx.log("info", "OpenStreetMap: نحو %s مبنى، سأنزّلها على %d بلاطة." % (format(count, ","), len(tiles)))
+            ctx.log("info", tr("OpenStreetMap: نحو %s مبنى، سأنزّلها على %d بلاطة.") % (format(count, ","), len(tiles)))
     for i, tile in enumerate(tiles, 1):
         ctx.check()
         try:
-            doc = ask(osm.build_query(*tile), "البلاطة %d من %d" % (i, len(tiles)))
+            doc = ask(osm.build_query(*tile), tr("البلاطة %d من %d") % (i, len(tiles)))
             consecutive = 0
         except osm.FetchError as exc:
             failed += 1
             consecutive += 1
-            ctx.log("error", "OpenStreetMap: تعذّر تنزيل البلاطة %d من %d (%s)." % (i, len(tiles), str(exc)[:80]))
+            ctx.log("error", tr("OpenStreetMap: تعذّر تنزيل البلاطة %d من %d (%s).") % (i, len(tiles), str(exc)[:80]))
             if consecutive >= ABORT_AFTER_FAILURES or failed == len(tiles):
-                raise ExtractionError("تعذّر الاتصال بخادم OpenStreetMap بعد عدة محاولات. تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS ثم حاول مجدداً.")
+                raise ExtractionError(tr("تعذّر الاتصال بخادم OpenStreetMap بعد عدة محاولات. تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS ثم حاول مجدداً."))
             continue
         for rb in osm.parse_overpass(doc):
             b = f(rb)
@@ -195,19 +196,19 @@ def _extract_osm(ctx: _Ctx, fetcher: osm.Fetcher, tiles, progress: Callable[[flo
         progress(i / len(tiles))
         ctx.source("osm", "running", i / len(tiles), len(kept))
         if i == 1 or i == len(tiles) or i % max(1, len(tiles) // 5) == 0:
-            ctx.log("info", "OpenStreetMap: معالجة البلاطة %d من %d، وصل عدد المباني إلى %s." % (i, len(tiles), format(len(kept), ",")))
+            ctx.log("info", tr("OpenStreetMap: معالجة البلاطة %d من %d، وصل عدد المباني إلى %s.") % (i, len(tiles), format(len(kept), ",")))
     if failed:
-        ctx.log("warning", "OpenStreetMap: تعذّر تنزيل %d من %d بلاطة، فالنتائج قد تكون ناقصة في أجزاء من المنطقة." % (failed, len(tiles)))
+        ctx.log("warning", tr("OpenStreetMap: تعذّر تنزيل %d من %d بلاطة، فالنتائج قد تكون ناقصة في أجزاء من المنطقة.") % (failed, len(tiles)))
     return kept
 
 
 # =============================================================================== data files (Microsoft, Google)
 def _duration(seconds: float) -> str:
     if seconds < 90:
-        return "نحو %d ثانية" % max(1, round(seconds))
+        return tr("نحو %d ثانية") % max(1, round(seconds))
     if seconds < 5400:
-        return "نحو %d دقيقة" % round(seconds / 60)
-    return "نحو %.1f ساعة" % (seconds / 3600)
+        return tr("نحو %d دقيقة") % round(seconds / 60)
+    return tr("نحو %.1f ساعة") % (seconds / 3600)
 
 
 class _Meter:
@@ -223,12 +224,12 @@ class _Meter:
         now = time.monotonic()
         if self.t0 is None:
             self.t0, self.step = now, 0
-            self.ctx.log("info", "%s: %s، حجم الملف نحو %d ميغابايت." % (self.label, self.what, round(total / 1e6)))
+            self.ctx.log("info", tr("%s: %s، حجم الملف نحو %d ميغابايت.") % (self.label, self.what, round(total / 1e6)))
         pct = int(got * 100 / total)
         if pct // 10 > self.step and got < total and now - self.t0 >= METER_MIN_S:
             self.step = pct // 10
             speed = got / max(now - self.t0, 1e-3)
-            self.ctx.log("info", "%s: تم تنزيل %d بالمئة (%d من %d ميغابايت) بسرعة %.1f ميغابايت/ث، المتبقي %s." % (
+            self.ctx.log("info", tr("%s: تم تنزيل %d بالمئة (%d من %d ميغابايت) بسرعة %.1f ميغابايت/ث، المتبقي %s.") % (
                 self.label, pct, round(got / 1e6), round(total / 1e6), speed / 1e6, _duration((total - got) / max(speed, 1.0))))
         elif pct // 10 > self.step:
             self.step = pct // 10
@@ -243,7 +244,7 @@ def _download(ctx: _Ctx, download: Downloader, url: str, dest: str, label: str, 
             download(url, part, on_bytes or (lambda got, total: None), max_mb * 1_000_000 if max_mb else None)
             os.replace(part, dest)
         except OSError as exc:
-            raise osm.FetchError("تعذّر حفظ الملف المؤقت: %s" % exc, False)
+            raise osm.FetchError(tr("تعذّر حفظ الملف المؤقت: %s") % exc, False)
         finally:
             if os.path.exists(part):
                 os.remove(part)
@@ -271,26 +272,26 @@ def _extract_microsoft(ctx: _Ctx, download: Downloader, progress: Callable[[floa
                 _download(ctx, download, microsoft.README_URL, readme, label)
             manifest_url = microsoft.latest_manifest_url(_text(readme))
         except osm.FetchError:
-            ctx.log("warning", "Microsoft: تعذّرت قراءة صفحة المشروع، سيُستخدم آخر فهرس معروف.")
+            ctx.log("warning", tr("Microsoft: تعذّرت قراءة صفحة المشروع، سيُستخدم آخر فهرس معروف."))
         manifest = cache.path_for(manifest_url, ".csv")
         if not (use_cache and cache.fresh(manifest)):
-            ctx.log("info", "Microsoft: تنزيل فهرس الملفات.")
+            ctx.log("info", tr("Microsoft: تنزيل فهرس الملفات."))
             _download(ctx, download, manifest_url, manifest, label)
         quadkeys = microsoft.quadkeys_for_ring(ctx.req.aoi.ring)
         try:
             entries = microsoft.parse_manifest(_text(manifest), set(quadkeys))
         except ValueError as exc:
-            raise ExtractionError("فهرس Microsoft بصيغة غير متوقعة (%s). ربما تغيّر موقع البيانات؛ حدّث البلجن أو استخدم OpenStreetMap." % exc)
+            raise ExtractionError(tr("فهرس Microsoft بصيغة غير متوقعة (%s). ربما تغيّر موقع البيانات؛ حدّث البلجن أو استخدم OpenStreetMap.") % exc)
     except osm.FetchError as exc:
-        raise ExtractionError("تعذّر الوصول إلى بيانات Microsoft (%s). تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS." % str(exc)[:80])
+        raise ExtractionError(tr("تعذّر الوصول إلى بيانات Microsoft (%s). تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS.") % str(exc)[:80])
     files = [e for qk in quadkeys for e in entries.get(qk, [])]
     if not files:
-        ctx.log("warning", "Microsoft: لا توجد ملفات بيانات تغطي هذه المنطقة؛ قد تكون خارج نطاق التغطية.")
+        ctx.log("warning", tr("Microsoft: لا توجد ملفات بيانات تغطي هذه المنطقة؛ قد تكون خارج نطاق التغطية."))
         return []
     if len(files) > MAX_MS_FILES:
-        raise ExtractionError("المنطقة تتطلب %d ملف بيانات من Microsoft وهذا كثير (الحد %d). صغّر المنطقة." % (len(files), MAX_MS_FILES))
+        raise ExtractionError(tr("المنطقة تتطلب %d ملف بيانات من Microsoft وهذا كثير (الحد %d). صغّر المنطقة.") % (len(files), MAX_MS_FILES))
     total_mb = sum(e.size for e in files) / 1e6
-    ctx.log("info", "Microsoft: تغطي المنطقة %d ملف بيانات%s." % (len(files), " (نحو %d ميغابايت)" % total_mb if total_mb else ""))
+    ctx.log("info", tr("Microsoft: تغطي المنطقة %d ملف بيانات%s.") % (len(files), tr(" (نحو %d ميغابايت)") % total_mb if total_mb else ""))
     ctx.check()
 
     f, kept = ctx.filter, []
@@ -300,7 +301,7 @@ def _extract_microsoft(ctx: _Ctx, download: Downloader, progress: Callable[[floa
         path = cache.path_for(entry.url, ".csv.gz")
         base = i / n
 
-        meter = _Meter(ctx, label, "الملف %d من %d" % (i + 1, n))
+        meter = _Meter(ctx, label, tr("الملف %d من %d") % (i + 1, n))
 
         def on_bytes(got, total, base=base, meter=meter):
             meter(got, total)
@@ -308,9 +309,9 @@ def _extract_microsoft(ctx: _Ctx, download: Downloader, progress: Callable[[floa
             progress(base + frac * 0.5 / n)
             ctx.source("microsoft", "running", base + frac * 0.5 / n, len(kept))
         if use_cache and cache.fresh(path):
-            ctx.log("info", "Microsoft: استخدام الملف %d من %d من الذاكرة المؤقتة." % (i + 1, n))
+            ctx.log("info", tr("Microsoft: استخدام الملف %d من %d من الذاكرة المؤقتة.") % (i + 1, n))
         else:
-            ctx.log("info", "Microsoft: تنزيل الملف %d من %d%s." % (i + 1, n, " (%d ميغابايت)" % round(entry.size / 1e6) if entry.size else ""))
+            ctx.log("info", tr("Microsoft: تنزيل الملف %d من %d%s.") % (i + 1, n, tr(" (%d ميغابايت)") % round(entry.size / 1e6) if entry.size else ""))
             _download(ctx, download, entry.url, path, label, on_bytes, MAX_MS_FILE_MB)
 
         def on_parse(frac, base=base):
@@ -321,7 +322,7 @@ def _extract_microsoft(ctx: _Ctx, download: Downloader, progress: Callable[[floa
             if b is not None:
                 kept.append(b)
         ctx.check()
-        ctx.log("info", "Microsoft: اكتملت معالجة الملف %d من %d، وصل عدد المباني إلى %s." % (i + 1, n, format(len(kept), ",")))
+        ctx.log("info", tr("Microsoft: اكتملت معالجة الملف %d من %d، وصل عدد المباني إلى %s.") % (i + 1, n, format(len(kept), ",")))
         if not use_cache:
             try:
                 os.remove(path)
@@ -335,11 +336,11 @@ def _extract_google(ctx: _Ctx, download: Downloader, progress: Callable[[float],
     label = SHORT["google"]
     tokens = s2.tokens_for_ring(ctx.req.aoi.ring, google.LEVEL)
     if len(tokens) > MAX_GOOGLE_FILES:
-        raise ExtractionError("المنطقة تتطلب %d ملف بيانات من Google وهذا كثير (الحد %d). صغّر المنطقة." % (len(tokens), MAX_GOOGLE_FILES))
+        raise ExtractionError(tr("المنطقة تتطلب %d ملف بيانات من Google وهذا كثير (الحد %d). صغّر المنطقة.") % (len(tokens), MAX_GOOGLE_FILES))
     cache = microsoft.FileCache(os.path.join(ctx.req.cache_dir or tempfile.gettempdir(), "google"), google.CACHE_DAYS, "gg")
     cache.purge_old()
     use_cache = bool(ctx.cfg.get("use_cache"))
-    ctx.log("info", "Google: تغطي المنطقة %d خلية بيانات (S2)." % len(tokens))
+    ctx.log("info", tr("Google: تغطي المنطقة %d خلية بيانات (S2).") % len(tokens))
     f, kept, n, missing = ctx.filter, [], len(tokens), 0
     for i, token in enumerate(tokens):
         ctx.check()
@@ -348,13 +349,13 @@ def _extract_google(ctx: _Ctx, download: Downloader, progress: Callable[[float],
         for url in google.urls_for(token):
             path = cache.path_for(url, ".csv.gz")
             if use_cache and cache.fresh(path):
-                ctx.log("info", "Google: استخدام الخلية %d من %d من الذاكرة المؤقتة." % (i + 1, n))
+                ctx.log("info", tr("Google: استخدام الخلية %d من %d من الذاكرة المؤقتة.") % (i + 1, n))
                 found = path
                 break
             if not started:
                 started = True
-                ctx.log("info", "Google: تنزيل الخلية %d من %d." % (i + 1, n))
-            meter = _Meter(ctx, label, "الخلية %d من %d" % (i + 1, n))
+                ctx.log("info", tr("Google: تنزيل الخلية %d من %d.") % (i + 1, n))
+            meter = _Meter(ctx, label, tr("الخلية %d من %d") % (i + 1, n))
 
             def on_bytes(got, total, base=base, meter=meter):
                 meter(got, total)
@@ -368,11 +369,11 @@ def _extract_google(ctx: _Ctx, download: Downloader, progress: Callable[[float],
             except osm.FetchError as exc:
                 if "404" in str(exc):
                     continue                      # try the other file layout, then give up on this cell
-                if "كبير" in str(exc):
+                if exc.too_large:
                     raise ExtractionError(str(exc))
-                raise ExtractionError("تعذّر الوصول إلى بيانات Google (%s). تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS." % str(exc)[:80])
+                raise ExtractionError(tr("تعذّر الوصول إلى بيانات Google (%s). تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS.") % str(exc)[:80])
         if found is None:
-            ctx.log("warning", "Google: لا توجد بيانات للخلية %d من %d (قد تكون خارج نطاق التغطية)." % (i + 1, n))
+            ctx.log("warning", tr("Google: لا توجد بيانات للخلية %d من %d (قد تكون خارج نطاق التغطية).") % (i + 1, n))
             missing += 1
             continue
 
@@ -384,14 +385,14 @@ def _extract_google(ctx: _Ctx, download: Downloader, progress: Callable[[float],
             if b is not None:
                 kept.append(b)
         ctx.check()
-        ctx.log("info", "Google: اكتملت معالجة الخلية %d من %d، وصل عدد المباني إلى %s." % (i + 1, n, format(len(kept), ",")))
+        ctx.log("info", tr("Google: اكتملت معالجة الخلية %d من %d، وصل عدد المباني إلى %s.") % (i + 1, n, format(len(kept), ",")))
         if not use_cache:
             try:
                 os.remove(found)
             except OSError:
                 pass
     if missing == n:
-        ctx.log("warning", "Google: لم يُعثر على أي ملف للمنطقة. إن كانت المنطقة ضمن نطاق التغطية فقد يكون عنوان الملفات قد تغيّر؛ جرّب مصدراً آخر.")
+        ctx.log("warning", tr("Google: لم يُعثر على أي ملف للمنطقة. إن كانت المنطقة ضمن نطاق التغطية فقد يكون عنوان الملفات قد تغيّر؛ جرّب مصدراً آخر."))
     return kept
 
 
@@ -406,7 +407,7 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
     log, check = ctx.log, ctx.check
     step = lambda i, state, p=None: emit(("step", i, state, p))     # noqa: E731
 
-    log("info", "بدء مهمة جديدة للمنطقة «%s»." % req.area_name if req.area_name else "بدء مهمة جديدة.")
+    log("info", tr("بدء مهمة جديدة للمنطقة «%s».") % req.area_name if req.area_name else tr("بدء مهمة جديدة."))
     # 1. validate ---------------------------------------------------------------------------------------------
     step(STEP_VALIDATE, "running", 0.3)
     problem = aoi.validate()
@@ -414,21 +415,21 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
         raise ExtractionError(problem)
     sources = [k for k in IMPLEMENTED if k in req.sources]
     if not sources:
-        raise ExtractionError("فعّل مصدراً واحداً على الأقل من صفحة «مصادر بيانات المباني».")
+        raise ExtractionError(tr("فعّل مصدراً واحداً على الأقل من صفحة «مصادر بيانات المباني»."))
     if "osm" in sources and fetcher is None or ("microsoft" in sources or "google" in sources) and download is None:
-        raise ExtractionError("خدمة الشبكة غير متاحة في هذه البيئة.")
+        raise ExtractionError(tr("خدمة الشبكة غير متاحة في هذه البيئة."))
     step(STEP_VALIDATE, "done")
-    log("success", "تم التحقق من حدود المنطقة: مساحتها نحو %.1f كم²." % aoi.area_km2)
+    log("success", tr("تم التحقق من حدود المنطقة: مساحتها نحو %.1f كم².") % aoi.area_km2)
     check()
     # 2. prepare ----------------------------------------------------------------------------------------------
     step(STEP_PREPARE, "running", 0.3)
     tiles = osm.tiles_for_ring(aoi.ring) if "osm" in sources else []
     if "osm" in sources:
         if not tiles:
-            raise ExtractionError("تعذّر تقسيم المنطقة إلى بلاطات؛ تحقّق من حدودها.")
+            raise ExtractionError(tr("تعذّر تقسيم المنطقة إلى بلاطات؛ تحقّق من حدودها."))
         if len(tiles) > MAX_TILES:
-            raise ExtractionError("المنطقة تتطلب %d بلاطة وهذا يتجاوز الحد المسموح (%d). صغّر المنطقة وحاول مجدداً." % (len(tiles), MAX_TILES))
-        log("info", "OpenStreetMap: تمت فهرسة %d بلاطة لتغطية المنطقة." % len(tiles))
+            raise ExtractionError(tr("المنطقة تتطلب %d بلاطة وهذا يتجاوز الحد المسموح (%d). صغّر المنطقة وحاول مجدداً.") % (len(tiles), MAX_TILES))
+        log("info", tr("OpenStreetMap: تمت فهرسة %d بلاطة لتغطية المنطقة.") % len(tiles))
     for kind in sources:
         ctx.source(kind, "waiting", 0.0)
     step(STEP_PREPARE, "done")
@@ -452,15 +453,15 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
             ctx.source(kind, "failed", 0.0, 0)
             log("error", "%s: %s" % (SHORT[kind], exc))
             if len(failures) < len(sources):
-                log("warning", "%s: تعذّر هذا المصدر، وسأتابع بالمصادر الأخرى؛ ستنقص النتيجة مباني هذا المصدر." % SHORT[kind])
+                log("warning", tr("%s: تعذّر هذا المصدر، وسأتابع بالمصادر الأخرى؛ ستنقص النتيجة مباني هذا المصدر.") % SHORT[kind])
             continue
         ctx.source(kind, "done", 1.0, len(by_source[kind]))
-        log("success", "%s: اكتمل استخراج %s مبنى." % (SHORT[kind], format(len(by_source[kind]), ",")))
+        log("success", tr("%s: اكتمل استخراج %s مبنى.") % (SHORT[kind], format(len(by_source[kind]), ",")))
         total = sum(len(v) for v in by_source.values())
         emit(("counts", ctx.filter.raw, total, ctx.filter.dup, sum(b.area_m2 for v in by_source.values() for b in v) / 1e6,
-              "%d من %d مصدراً" % (len(by_source), len(sources))))
+              tr("%d من %d مصدراً") % (len(by_source), len(sources))))
     if not by_source:
-        raise ExtractionError("تعذّر الحصول على بيانات من أي مصدر: " + " | ".join("%s: %s" % (SHORT[k], v) for k, v in failures.items()))
+        raise ExtractionError(tr("تعذّر الحصول على بيانات من أي مصدر: ") + " | ".join("%s: %s" % (SHORT[k], v) for k, v in failures.items()))
     sources = list(by_source)
     step(STEP_EXTRACT, "done")
     f = ctx.filter
@@ -474,26 +475,26 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
     check()
     notes = []
     if len(sources) < 2:
-        notes.append("مصدر واحد دون دمج بين المصادر")
+        notes.append(tr("مصدر واحد دون دمج بين المصادر"))
     elif strategy == 2:
-        notes.append("بقيت جميع المصادر دون دمج بحسب الإعدادات")
+        notes.append(tr("بقيت جميع المصادر دون دمج بحسب الإعدادات"))
     elif removed:
-        notes.append("دُمج %s مبنى متطابقاً بين المصادر" % format(sum(removed.values()), ","))
+        notes.append(tr("دُمج %s مبنى متطابقاً بين المصادر") % format(sum(removed.values()), ","))
     else:
-        notes.append("لا توجد مبانٍ متطابقة بين المصادر")
+        notes.append(tr("لا توجد مبانٍ متطابقة بين المصادر"))
     if failures:
-        notes.append("تنبيه: ينقص النتيجة مباني %s لتعذّر هذا المصدر" % " و".join(SHORT[k] for k in failures))
+        notes.append(tr("تنبيه: ينقص النتيجة مباني %s لتعذّر هذا المصدر") % tr(" و").join(SHORT[k] for k in failures))
     if f.dup:
-        notes.append("أُزيل %s تكراراً عند حدود البلاطات" % format(f.dup, ","))
+        notes.append(tr("أُزيل %s تكراراً عند حدود البلاطات") % format(f.dup, ","))
     if f.outside:
-        notes.append("استُبعد %s مبنى خارج الحدود" % format(f.outside, ","))
+        notes.append(tr("استُبعد %s مبنى خارج الحدود") % format(f.outside, ","))
     if f.small or f.large:
-        notes.append("استُبعد %s مبنى بمساحة خارج النطاق" % format(f.small + f.large, ","))
+        notes.append(tr("استُبعد %s مبنى بمساحة خارج النطاق") % format(f.small + f.large, ","))
     if f.low_conf:
-        notes.append("استُبعد %s مبنى بثقة أقل من %.2f" % (format(f.low_conf, ","), f.min_conf))
+        notes.append(tr("استُبعد %s مبنى بثقة أقل من %.2f") % (format(f.low_conf, ","), f.min_conf))
     step(STEP_MERGE, "done")
-    log("info", "، ".join(notes) + ".")
-    emit(("counts", f.raw, len(kept), f.dup + sum(removed.values()), sum(x.area_m2 for x in kept) / 1e6, "%d مبنى" % len(kept)))
+    log("info", tr("، ").join(notes) + ".")
+    emit(("counts", f.raw, len(kept), f.dup + sum(removed.values()), sum(x.area_m2 for x in kept) / 1e6, tr("%d مبنى") % len(kept)))
 
     result = ResultSet(aoi=aoi, buildings=kept, raw_count=f.raw, duplicates=f.dup + sum(removed.values()), outside=f.outside,
                        too_small=f.small, too_large=f.large, missing_tiles=0, tiles=len(tiles), area_name=req.area_name,
@@ -502,8 +503,8 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
     step(STEP_SAVE, "running", 0.0)
     if save is not None and kept:
         result.output_path = save(result, lambda p: step(STEP_SAVE, "running", p))
-        log("success", "حُفظت النتائج في %s." % result.output_path)
+        log("success", tr("حُفظت النتائج في %s.") % result.output_path)
     elif not kept:
-        log("warning", "لم يُعثر على مبانٍ في هذه المنطقة ضمن المعايير الحالية، فلم يُنشأ ملف.")
+        log("warning", tr("لم يُعثر على مبانٍ في هذه المنطقة ضمن المعايير الحالية، فلم يُنشأ ملف."))
     step(STEP_SAVE, "done")
     return result

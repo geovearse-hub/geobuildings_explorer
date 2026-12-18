@@ -7,7 +7,8 @@ from qgis.PyQt.QtWidgets import QFrame, QWidget
 
 from ...core.data import SOURCES, fmt_int
 from ..theme import C, SOURCE_COLOR, qc
-from ..widgets import BarProgress, chip, clear_layout, hbox, label, set_chip, vbox
+from ..widgets import BarProgress, chip, clear_layout, hbox, label, leading_align, set_chip, vbox
+from ...core.i18n import tr
 
 SOURCE_BY_KIND = {s.kind: s for s in SOURCES}
 SHORT_NAME = {"microsoft": "Microsoft", "google": "Google", "osm": "OpenStreetMap"}
@@ -66,7 +67,7 @@ def fact(caption: str, value: str = "", ltr: bool = False):
     lay.addWidget(label(caption, "small"))
     val = label(value, "h3", ltr=ltr)
     if ltr:  # keep Latin values flush with the Arabic caption above them
-        val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        val.setAlignment(leading_align() | Qt.AlignmentFlag.AlignVCenter)
     lay.addWidget(val)
     return frame, val
 
@@ -102,7 +103,7 @@ class SourceProgressRow(QWidget):
         tone = {"done": "success", "failed": "danger", "stopped": "warning", "waiting": "mute"}.get(state, "info")
         set_chip(self.status, status_text, tone)
         self.bar.set_value(progress)
-        self.count.setText("%s مبنى" % fmt_int(total) if total else "—")
+        self.count.setText(tr("%s مبنى") % fmt_int(total) if total else "—")
         self.percent.setText("%d%%" % round(progress * 100))
 
     def set_active(self, on: bool) -> None:

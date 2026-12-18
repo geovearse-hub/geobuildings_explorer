@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+- English interface next to the Arabic one. The language follows QGIS by default (Arabic when QGIS runs in Arabic, English otherwise) and can be changed under Extraction settings > Interface language; it applies immediately and keeps the current area, settings and results. The layout mirrors with the language, and the `type` attribute of exported buildings follows it.
+- Fixed the ambiguous variable name reported by the repository's informational Flake8 check.
+
 ## 0.5.5
 - Passes the QGIS plugin repository's Qt6 check (a QGIS enum is now looked up by name). The plugin was also run end to end on QGIS 3.44 and QGIS 4.4.
 

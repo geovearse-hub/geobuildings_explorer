@@ -9,6 +9,7 @@ from typing import Callable, List, Optional, Tuple
 
 from ..core.aoi import Aoi
 from ..core.job import JobState
+from ..core.i18n import tr
 
 
 class Host:
@@ -45,7 +46,11 @@ class Host:
         return {"gpkg", "shp", "geojson", "gdb", "csv"}
 
     def export_result(self, result, fmt, path, layer_name, epsg, settings, add_to_map):
-        return None, "التصدير يعمل داخل QGIS فقط."
+        return None, tr("التصدير يعمل داخل QGIS فقط.")
+
+    def locale_name(self) -> str:
+        """The language the host application runs in, such as 'ar_EG'; empty means the system language."""
+        return ""
 
     def network_manager(self):
         """A QNetworkAccessManager for map tiles (QGIS' own, so proxy and cache apply); None when there is none."""

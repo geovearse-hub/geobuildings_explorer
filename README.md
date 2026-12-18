@@ -1,6 +1,6 @@
 # GeoBuildings Explorer
 
-A QGIS plugin with a right-to-left **Arabic** interface for collecting building footprints.
+A QGIS plugin for collecting building footprints, with an **English** and an **Arabic** (right-to-left) interface.
 
 Pick an area on the map, extract the buildings from up to three open sources, merge them, and save or export the result.
 
@@ -14,6 +14,7 @@ Pick an area on the map, extract the buildings from up to three open sources, me
 - **Merge and de-duplication** between sources, with a choice of which source wins.
 - **Result:** a GeoPackage added to the QGIS project, live statistics, a preview, and export to GPKG, SHP, GeoJSON, CSV or FileGDB (when the installed GDAL can write it).
 - **Map:** the selected area is shown over Esri World Imagery, with a switch to a dark map.
+- **Languages:** English and Arabic. The language follows QGIS by default (Arabic when QGIS runs in Arabic, English otherwise); change it under *Extraction settings > Interface language*. It applies at once and keeps your area, settings and results; the layout mirrors with the language.
 
 If one source fails, the others still finish and you get a partial result with a clear warning.
 

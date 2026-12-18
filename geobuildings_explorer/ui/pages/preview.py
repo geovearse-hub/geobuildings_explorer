@@ -6,8 +6,9 @@ from ...core import data
 from ...core.data import fmt_int
 from ..footprint_map import FootprintMap
 from ..theme import C, SOURCE_COLOR
-from ..widgets import CheckBox, SectionCard, chip, hbox, label, set_chip
+from ..widgets import CheckBox, SectionCard, chip, hbox, label, leading_align, set_chip
 from .base import Page, SHORT_NAME
+from ...core.i18n import tr
 
 COLUMNS = ("المعرّف", "المصدر", "المساحة (م²)", "الثقة", "النوع", "الطوابق", "المركز")
 ROW_H = 38
@@ -15,7 +16,7 @@ ROW_H = 38
 
 class PreviewPage(Page):
     def build(self):
-        card = SectionCard("الخريطة", "eye", "البصمات المستخرجة فوق المنطقة المحددة", C.TEAL)
+        card = SectionCard(tr("الخريطة"), "eye", tr("البصمات المستخرجة فوق المنطقة المحددة"), C.TEAL)
         self.count_chip = chip("", "teal")
         card.add_header_widget(self.count_chip)
 
@@ -33,7 +34,7 @@ class PreviewPage(Page):
             bl.addWidget(cb)
             self.src_checks[kind] = cb
         bl.addStretch(1)
-        for text, flag, on in (("تلوين حسب المصدر", "color_by_source", True), ("حدود المنطقة", "show_area", True), ("الشبكة", "show_grid", True)):
+        for text, flag, on in ((tr("تلوين حسب المصدر"), "color_by_source", True), (tr("حدود المنطقة"), "show_area", True), (tr("الشبكة"), "show_grid", True)):
             cb = CheckBox(text, on)
             cb.toggled.connect(lambda v, f=flag: self.map.set_options(**{f: v}))
             bl.addWidget(cb)
@@ -41,11 +42,11 @@ class PreviewPage(Page):
         card.body.addWidget(self.map, 1)
         self.root.addWidget(card)
 
-        self.table_card = SectionCard("جدول الخصائص", "table", "عيّنة من أول السجلات", C.MICROSOFT)
+        self.table_card = SectionCard(tr("جدول الخصائص"), "table", tr("عيّنة من أول السجلات"), C.MICROSOFT)
         self.rows_chip = chip("", "info")
         self.table_card.add_header_widget(self.rows_chip)
         t = QTableWidget(0, len(COLUMNS))
-        t.setHorizontalHeaderLabels(COLUMNS)
+        t.setHorizontalHeaderLabels([tr(c) for c in COLUMNS])
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -54,12 +55,13 @@ class PreviewPage(Page):
         t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         t.horizontalHeader().setHighlightSections(False)
         t.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        t.horizontalHeader().setSectionResizeMode(len(COLUMNS) - 1, QHeaderView.ResizeMode.ResizeToContents)   # the centre never gets elided
         t.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         t.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.table = t
         self._rows_key = "unset"
         self.table_card.body.addWidget(t)
-        self.empty_note = label("لا توجد سجلات بعد. ستظهر عيّنة من المباني المستخرجة هنا.", "muted", wrap=True)
+        self.empty_note = label(tr("لا توجد سجلات بعد. ستظهر عيّنة من المباني المستخرجة هنا."), "muted", wrap=True)
         self.table_card.body.addWidget(self.empty_note)
         self.root.addWidget(self.table_card)
 
@@ -68,12 +70,12 @@ class PreviewPage(Page):
         t.setRowCount(len(rows))
         for r, (rid, kind, area, conf, typ, floors, centre) in enumerate(rows):
             t.setRowHeight(r, ROW_H)
-            values = (rid, SHORT_NAME.get(kind, kind), "%.1f" % area, conf, typ, floors, centre)
+            values = (rid, SHORT_NAME.get(kind, kind), "%.1f" % area, conf, tr(typ), floors, centre)
             for c, text in enumerate(values):
                 if c in (0, 1, 2, 3, 6):  # Latin text and numbers: keep their own left-to-right order
                     text = "\u202a" + text + "\u202c"
                 item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                item.setTextAlignment(leading_align() | Qt.AlignmentFlag.AlignVCenter)
                 if c == 1:
                     item.setForeground(QColor(SOURCE_COLOR.get(kind, C.TEXT)))
                 if c == 4 and typ == "غير مصنّف":
@@ -82,7 +84,7 @@ class PreviewPage(Page):
         t.setFixedHeight(40 + ROW_H * len(rows) + 4 if rows else 0)
         t.setVisible(bool(rows))
         self.empty_note.setVisible(not rows)
-        set_chip(self.rows_chip, "%d من %s سجلاً" % (len(rows), fmt_int(total)) if rows else "بلا سجلات", "info")
+        set_chip(self.rows_chip, tr("%d من %s سجلاً") % (len(rows), fmt_int(total)) if rows else tr("بلا سجلات"), "info")
 
     def refresh(self):
         s = self.session
@@ -96,7 +98,7 @@ class PreviewPage(Page):
                 res = s.job.result
                 self._fill(res.records(10) if res else [], res.total if res else 0)
         total = data.UNIQUE_BUILDINGS if s.sample else (s.job.result.total if s.job.result else 0)
-        set_chip(self.count_chip, "%s مبنى" % fmt_int(total) if total else "لا نتائج بعد", "teal" if total else "info")
+        set_chip(self.count_chip, tr("%s مبنى") % fmt_int(total) if total else tr("لا نتائج بعد"), "teal" if total else "info")
         self.map.set_footprints(s.footprints())
         self.map.configure(seed=a.seed, width_km=a.width_km, caption=a.name, ring=s.map_ring())
         for kind, cb in self.src_checks.items():

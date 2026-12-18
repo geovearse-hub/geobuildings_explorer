@@ -8,6 +8,7 @@ import math
 import zlib
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
+from .i18n import tr
 
 Point = Tuple[float, float]  # (lon, lat)
 EARTH_RADIUS_KM = 6371.0088
@@ -98,12 +99,12 @@ class Aoi:
     def validate(self) -> Optional[str]:
         """Returns an Arabic error message, or None when the AOI is usable."""
         if len(self.ring) < 3:
-            return "المنطقة تحتاج إلى ثلاث نقاط على الأقل."
+            return tr("المنطقة تحتاج إلى ثلاث نقاط على الأقل.")
         w, s, e, n = self.bbox
         if not (-180 <= w < e <= 180 and -90 <= s < n <= 90):
-            return "حدود المنطقة خارج النطاق الصحيح لخطوط الطول (±180) ودوائر العرض (±90)."
+            return tr("حدود المنطقة خارج النطاق الصحيح لخطوط الطول (±180) ودوائر العرض (±90).")
         if self.area_km2 < MIN_AREA_KM2:
-            return "المنطقة صغيرة جداً أو مسطّحة، اختر منطقة أكبر."
+            return tr("المنطقة صغيرة جداً أو مسطّحة، اختر منطقة أكبر.")
         return None
 
 
@@ -112,8 +113,6 @@ class CustomArea:
 
     def __init__(self, aoi: Aoi):
         self.aoi = aoi
-        self.name = aoi.label or "منطقة مخصصة"
-        self.region = SOURCE_LABELS.get(aoi.source, "")
         self.west, self.south, self.east, self.north = aoi.bbox
         self.ring = aoi.ring
         self.seed = zlib.crc32(repr(tuple(round(v, 4) for v in aoi.bbox)).encode()) % 997
@@ -121,6 +120,14 @@ class CustomArea:
         self.height_km = (self.north - self.south) * 110.57
         self.area_km2 = aoi.area_km2
         self.perimeter_km = aoi.perimeter_km
+
+    @property
+    def name(self) -> str:
+        return self.aoi.label or tr("منطقة مخصصة")
+
+    @property
+    def region(self) -> str:
+        return tr(SOURCE_LABELS.get(self.aoi.source, ""))
 
     @property
     def center_text(self) -> str:

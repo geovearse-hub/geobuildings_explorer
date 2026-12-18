@@ -6,8 +6,12 @@ from qgis.core import Qgis, QgsApplication
 from qgis.gui import QgsMapCanvas
 from qgis.PyQt.QtWidgets import QMainWindow
 
+import tempfile
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()           # the saved language choice must not touch a real profile
 app = QgsApplication([], True)
 QgsApplication.initQgis()
+from qgis.PyQt.QtCore import QSettings  # noqa: E402
+QSettings().setValue("GeoBuildingsExplorer/language", os.environ.get("GB_LANG", "ar"))   # the suites assert Arabic unless GB_LANG=en
 print("QGIS", Qgis.version(), "| Qt", __import__("qgis.PyQt.QtCore", fromlist=["x"]).QT_VERSION_STR)
 
 

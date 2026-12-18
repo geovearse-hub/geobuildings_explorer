@@ -11,6 +11,13 @@ except ImportError:  # pragma: no cover
 from .core import terms
 
 
+def _qgis_locale() -> str:
+    """The language QGIS was set to by the user ('' when it follows the system language)."""
+    from qgis.core import QgsSettings
+    settings = QgsSettings()
+    return str(settings.value("locale/userLocale", "")) if settings.value("locale/overrideFlag", False, type=bool) else ""
+
+
 class GeoBuildingsPlugin:
     def __init__(self, iface):
         self.iface = iface
@@ -21,6 +28,8 @@ class GeoBuildingsPlugin:
         self.menu = "&" + terms.APP_NAME
 
     def initGui(self):  # noqa: N802
+        from .ui import language
+        language.apply_saved(_qgis_locale())
         icon = QIcon(os.path.join(self.plugin_dir, "resources", "icon.png"))
         self.action = QAction(icon, terms.APP_NAME, self.iface.mainWindow())
         self.action.setToolTip(terms.APP_NAME + " — " + terms.APP_TAGLINE)
@@ -46,7 +55,9 @@ class GeoBuildingsPlugin:
         if self.window is None:
             from .qgis_bridge.host import QgisHost  # lazy: keeps QGIS start-up fast
             from .ui.explorer import ExplorerWindow
+            from .ui import language
             self.host = QgisHost(self.iface)
+            language.apply_saved(self.host.locale_name())
             self.window = ExplorerWindow(self.iface.mainWindow(), self.host)
         self.window.show()
         self.window.raise_()

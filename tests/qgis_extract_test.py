@@ -102,7 +102,7 @@ check("fields", names == ["id", "type", "source", "area_m2", "perim_m", "height_
 feat = next(lyr.getFeatures())
 check("attributes sane", feat["source"] == "osm" and feat["id"].startswith("OSM-w") and feat["area_m2"] > 15 and feat["osm_tags"].startswith("building="), dict(zip(names, feat.attributes())))
 check("export page follows settings path", win.pages["export"].path.text() == out_path, win.pages["export"].path.text())
-check("history recorded + toast", len(s.history) == 1 and s.history[0][4] and "مبنى" in toast(win), (s.history, toast(win)))
+check("history recorded + toast", len(s.history) == 1 and s.history_rows()[0][4] and "مبنى" in toast(win), (s.history, toast(win)))
 check("went to statistics", win.current_key == "statistics")
 st = s.stats()
 check("stats consistent", st.total == res.total and sum(c for _, c in st.sizes) == res.total)
@@ -169,7 +169,7 @@ check("stop toast", toast(win) in (terms.STOPPING, terms.JOB_STOPPED), toast(win
 check("stopped", wait(lambda: not s.job.running, 20) and s.job.status == "stopped", s.job.status)
 pump(300)
 check("stopped: no output file", not os.path.exists(os.path.join(tmp, "stopme", "S.gpkg")))
-check("stopped: history + button states", s.history[0][3] == "متوقفة" and win.btn_start.isEnabled() and not win.btn_stop.isEnabled())
+check("stopped: history + button states", s.history_rows()[0][3] == "متوقفة" and win.btn_start.isEnabled() and not win.btn_stop.isEnabled())
 win.go("processing"); pump(300); win.pages["processing"].grab().save(os.path.join(OUT, "r_processing_stopped.png"))
 srv.delay = 0
 

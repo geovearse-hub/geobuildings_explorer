@@ -8,6 +8,7 @@ from . import data
 from .aoi import Aoi, CustomArea
 from .job import JobState
 from .stats import compute_stats, sample_stats
+from .i18n import tr
 
 DEFAULT_SETTINGS = {
     "min_area": 15, "max_area": 10000, "min_conf": 0.70, "overlap": 50, "tolerance": 0.5,
@@ -29,8 +30,8 @@ class Session(QObject):
     def __init__(self, parent=None, sample: bool = True):
         super().__init__(parent)
         self.sample = sample                 # True: stage-1 preview with demo numbers; False: real work inside QGIS
-        self.history = []                    # finished jobs of this session: (title, subtitle, count, status, done)
-        self.exports = []                    # exports of this session: (name, description, when, icon)
+        self.history = []                    # finished jobs of this session: (title, HH:MM, buildings, status)
+        self.exports = []                    # exports of this session: (name, buildings, format, HH:MM, icon)
         self._cache = (None, None, None)
         self.area_index = 0
         self.area_method = "polygon"
@@ -114,17 +115,27 @@ class Session(QObject):
         return self._cache[2]
 
     def finish_job(self, job):
-        n = job.unique_count
-        sub = "%s، %s" % ("مصدر OpenStreetMap", time.strftime("%H:%M"))
-        text = {"done": "%s مبنى" % format(n, ","), "stopped": "أُوقفت يدوياً", "failed": "فشلت"}.get(job.status, "")
-        self.history.insert(0, (job.area_name or self.area.name, sub, text, {"done": "مكتملة", "stopped": "متوقفة", "failed": "فشلت"}.get(job.status, ""), job.status == "done"))
+        self.history.insert(0, (job.area_name or self.area.name, time.strftime("%H:%M"), job.unique_count, job.status))
         del self.history[8:]
         self.changed.emit("job")
 
-    def add_export(self, name, description, icon_name):
-        self.exports.insert(0, (name, description, time.strftime("%H:%M"), icon_name))
+    def history_rows(self):
+        """Finished jobs as (title, subtitle, count, status, done) in the current language."""
+        rows = []
+        for title, clock, n, status in self.history:
+            count = {"done": tr("%s مبنى") % format(n, ","), "stopped": tr("أُوقفت يدوياً"), "failed": tr("فشلت")}.get(status, "")
+            text = {"done": tr("مكتملة"), "stopped": tr("متوقفة"), "failed": tr("فشلت")}.get(status, "")
+            rows.append((title, tr("%s، %s") % (tr("مصدر OpenStreetMap"), clock), count, text, status == "done"))
+        return rows
+
+    def add_export(self, name, total, format_name, icon_name):
+        self.exports.insert(0, (name, total, format_name, time.strftime("%H:%M"), icon_name))
         del self.exports[8:]
         self.changed.emit("export")
+
+    def export_rows(self):
+        """Exports as (name, description, when, icon) in the current language."""
+        return [(name, tr("%s مبنى بصيغة %s") % (format(total, ","), fmt), clock, icon) for name, total, fmt, clock, icon in self.exports]
 
     def set_job(self, job):
         self.job = job

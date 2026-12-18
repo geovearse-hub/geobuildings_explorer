@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from typing import List
+from .i18n import tr
 
 RAW_BUILDINGS = 194507
 DUPLICATES_REMOVED = 63418
@@ -22,8 +23,24 @@ def fmt_int(value: int) -> str:
     return f"{int(value):,}"
 
 
+class _Localized:
+    """Dataclass mixin: the fields named in ``_localized`` are translated when read; the stored texts stay Arabic."""
+    _localized = ()
+
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        if name in object.__getattribute__(self, "_localized"):
+            if isinstance(value, str):
+                return tr(value)
+            if isinstance(value, (list, tuple)):
+                return type(value)(tr(v) for v in value)
+        return value
+
+
 @dataclass
-class AreaPreset:
+class AreaPreset(_Localized):
+    _localized = ("name", "region")
+
     name: str
     region: str
     west: float
@@ -79,7 +96,9 @@ AREA_METHODS = [
 
 
 @dataclass
-class SourceInfo:
+class SourceInfo(_Localized):
+    _localized = ("arabic", "description", "origin_label", "license", "coverage", "file_format", "quality_label", "highlights")
+
     kind: str
     english: str
     arabic: str

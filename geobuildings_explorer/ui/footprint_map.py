@@ -13,6 +13,7 @@ from ..core import tiles as tilemath
 from ..core.prng import Sequence
 from .basemap import ATTRIBUTION, MAX_ZOOM, basemap
 from .theme import C, SOURCE_COLOR, font, qc
+from ..core.i18n import tr
 
 AA = QPainter.RenderHint.Antialiasing
 OUTLINE = [(.18, .24), (.46, .11), (.78, .19), (.90, .47), (.80, .80), (.52, .90), (.22, .78), (.10, .50)]
@@ -428,9 +429,9 @@ class FootprintMap(QWidget):
             p.drawRoundedRect(on, 12, 12)
             p.setFont(font(11, "semi"))
             p.setPen(QColor(C.INK) if bm.enabled else QColor(C.TEXT))
-            p.drawText(sat_rect, Qt.AlignmentFlag.AlignCenter, "قمر صناعي")
+            p.drawText(sat_rect, Qt.AlignmentFlag.AlignCenter, tr("قمر صناعي"))
             p.setPen(QColor(C.INK) if not bm.enabled else QColor(C.TEXT))
-            p.drawText(dark_rect, Qt.AlignmentFlag.AlignCenter, "خريطة داكنة")
+            p.drawText(dark_rect, Qt.AlignmentFlag.AlignCenter, tr("خريطة داكنة"))
         if self._sat_drawn:
             p.setFont(font(9))
             text = "© " + ATTRIBUTION
@@ -441,7 +442,7 @@ class FootprintMap(QWidget):
             p.setPen(QColor(C.MUTE))
             p.drawText(QRectF(w - tw - 14, h - 26, tw, 16), Qt.AlignmentFlag.AlignCenter, text)
         if bm.enabled and self.ring and total and failed >= max(1, total // 2):
-            note = "تعذّر تحميل صور القمر الصناعي؛ تحقّق من الاتصال"
+            note = tr("تعذّر تحميل صور القمر الصناعي؛ تحقّق من الاتصال")
             p.setFont(font(11, "semi"))
             tw = p.fontMetrics().horizontalAdvance(note) + 28
             nr = QRectF((w - tw) / 2, h - 96 if r is not None else h - 60, tw, 26)

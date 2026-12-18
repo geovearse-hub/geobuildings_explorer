@@ -7,6 +7,7 @@ from ..footprint_map import FootprintMap
 from ..theme import C, icon
 from ..widgets import SectionCard, Tile, chip, hbox, label, set_chip, vbox
 from .base import Page, fact
+from ...core.i18n import tr
 
 LTR = Qt.LayoutDirection.LeftToRight
 PICKING = ("polygon", "rectangle")
@@ -17,7 +18,7 @@ class AreaPage(Page):
         row = hbox(spacing=16)
 
         side = vbox(spacing=16)
-        methods = SectionCard("طريقة التحديد", "area", "اختر كيف تريد تحديد حدود المنطقة", C.TEAL)
+        methods = SectionCard(tr("طريقة التحديد"), "area", tr("اختر كيف تريد تحديد حدود المنطقة"), C.TEAL)
         self.method_tiles = {}
         for key, title, hint, icon_name in data.AREA_METHODS:
             t = Tile(icon_name, title, hint)
@@ -26,10 +27,10 @@ class AreaPage(Page):
             self.method_tiles[key] = t
         side.addWidget(methods)
 
-        presets = SectionCard("مناطق جاهزة", "pin", "ابدأ بإحدى هذه المناطق ثم عدّل حدودها", C.GOOGLE)
+        presets = SectionCard(tr("مناطق جاهزة"), "pin", tr("ابدأ بإحدى هذه المناطق ثم عدّل حدودها"), C.GOOGLE)
         self.preset_rows = []
         for i, p in enumerate(data.PRESETS):
-            trailing = label("%.0f كم²" % p.area_km2, "small")
+            trailing = label(tr("%.0f كم²") % p.area_km2, "small")
             trailing.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
             t = Tile("pin", p.name, p.region, C.GOOGLE, trailing, obj="Row")
             t.clicked.connect(lambda idx=i: self._choose_preset(idx))
@@ -39,25 +40,25 @@ class AreaPage(Page):
         row.addLayout(side, 0)
 
         main = vbox(spacing=16)
-        card = SectionCard("لوحة الخريطة", "map", "معاينة المنطقة المحددة", C.MICROSOFT)
+        card = SectionCard(tr("لوحة الخريطة"), "map", tr("معاينة المنطقة المحددة"), C.MICROSOFT)
         self.method_chip = chip("", "teal")
         card.add_header_widget(self.method_chip)
         self.map = FootprintMap(seed=7)
         self.map.setMinimumHeight(430)
         self.map.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.map.setToolTip("انقر لتنفيذ طريقة التحديد المختارة")
+        self.map.setToolTip(tr("انقر لتنفيذ طريقة التحديد المختارة"))
         self.map.clicked.connect(self.run_method)
         card.body.addWidget(self.map, 1)
         main.addWidget(card, 1)
 
-        bounds = SectionCard("حدود المنطقة", "crosshair", "درجات عشرية (WGS 84)", C.TEAL)
+        bounds = SectionCard(tr("حدود المنطقة"), "crosshair", tr("درجات عشرية (WGS 84)"), C.TEAL)
         self.origin_chip = chip("", "info")
         bounds.add_header_widget(self.origin_chip)
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(8)
         self.edits = {}
-        for col, (key, caption) in enumerate((("north", "شمال"), ("east", "شرق"), ("south", "جنوب"), ("west", "غرب"))):
+        for col, (key, caption) in enumerate((("north", tr("شمال")), ("east", tr("شرق")), ("south", tr("جنوب")), ("west", tr("غرب")))):
             grid.addWidget(label(caption, "small"), 0, col)
             e = QLineEdit()
             e.setLayoutDirection(LTR)
@@ -67,14 +68,14 @@ class AreaPage(Page):
             self.edits[key] = e
         bounds.body.addLayout(grid)
 
-        self.coord_row = self._action_row("تطبيق الإحداثيات", "check", self._apply_coordinates)
+        self.coord_row = self._action_row(tr("تطبيق الإحداثيات"), "check", self._apply_coordinates)
         bounds.body.addWidget(self.coord_row)
         self.layer_row = hbox(spacing=8)
         self.layer_combo = QComboBox()
         self.layer_combo.setMinimumContentsLength(16)
         self.layer_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.layer_row.addWidget(self.layer_combo, 1)
-        self.layer_apply = self._button("استخدام الطبقة", "layers", self._apply_layer)
+        self.layer_apply = self._button(tr("استخدام الطبقة"), "layers", self._apply_layer)
         self.layer_row.addWidget(self.layer_apply)
 
         self.layer_widget = QWidget()
@@ -82,9 +83,9 @@ class AreaPage(Page):
         bounds.body.addWidget(self.layer_widget)
 
         stats = hbox(spacing=10)
-        f1, self.f_area = fact("المساحة")
-        f2, self.f_perimeter = fact("المحيط")
-        f3, self.f_center = fact("المركز", ltr=True)
+        f1, self.f_area = fact(tr("المساحة"))
+        f2, self.f_perimeter = fact(tr("المحيط"))
+        f3, self.f_center = fact(tr("المركز"), ltr=True)
         for f in (f1, f2, f3):
             stats.addWidget(f, 1)
         bounds.body.addLayout(stats)
@@ -93,7 +94,7 @@ class AreaPage(Page):
         self.size_chip = chip("", "success")
         foot.addWidget(self.size_chip)
         foot.addStretch(1)
-        self.clear_btn = self._button("مسح التحديد", "refresh", self._clear, ghost=True)
+        self.clear_btn = self._button(tr("مسح التحديد"), "refresh", self._clear, ghost=True)
         foot.addWidget(self.clear_btn)
         bounds.body.addLayout(foot)
         main.addWidget(bounds)
@@ -201,7 +202,7 @@ class AreaPage(Page):
         for i, t in enumerate(self.preset_rows):
             t.set_selected(i == s.area_index and not custom)
         title = next(m[1] for m in data.AREA_METHODS if m[0] == s.area_method)
-        self.method_chip.setText(title)
+        self.method_chip.setText(tr(title))
         editing = s.area_method == "coordinates"
         vals = {"west": a.west, "south": a.south, "east": a.east, "north": a.north}
         for k, v in vals.items():
@@ -210,13 +211,13 @@ class AreaPage(Page):
             self.edits[k].setReadOnly(not editing)
         self.coord_row.setVisible(editing)
         self.layer_widget.setVisible(s.area_method == "layer")
-        self.f_area.setText("%.1f كم²" % a.area_km2)
-        self.f_perimeter.setText("%.1f كم" % a.perimeter_km)
+        self.f_area.setText(tr("%.1f كم²") % a.area_km2)
+        self.f_perimeter.setText(tr("%.1f كم") % a.perimeter_km)
         self.f_center.setText(a.center_text)
-        self.origin_chip.setText("منطقة مخصصة" if custom else "منطقة جاهزة")
+        self.origin_chip.setText(tr("منطقة مخصصة") if custom else tr("منطقة جاهزة"))
         set_chip(self.origin_chip, self.origin_chip.text(), "teal" if custom else "info")
         big = a.area_km2 > 2500
-        set_chip(self.size_chip, "حجم كبير: قد يطول الاستخراج" if big else "حجم مناسب للاستخراج", "warning" if big else "success")
+        set_chip(self.size_chip, tr("حجم كبير: قد يطول الاستخراج") if big else tr("حجم مناسب للاستخراج"), "warning" if big else "success")
         self.clear_btn.setVisible(custom)
         self.map.set_footprints(s.footprints())
         self.map.configure(seed=a.seed, width_km=a.width_km, caption=a.name, ring=s.map_ring())

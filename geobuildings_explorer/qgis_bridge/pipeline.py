@@ -14,6 +14,7 @@ from ..core.job import JobState
 from . import writer
 from .geos import geos_overlap
 from .network import QgisDownloader, QgisFetcher
+from ..core.i18n import tr
 
 DRAIN_MS = 200
 
@@ -26,7 +27,7 @@ def cache_folder() -> str:
 class ExtractionTask(QgsTask):
     def __init__(self, request: extract.Request, events: "queue.Queue", feedback: QgsFeedback, fetcher=None, downloader=None):
         flag = getattr(QgsTask, "CanCancel", None) or QgsTask.Flag.CanCancel
-        super().__init__("GeoBuildings Explorer: " + (request.area_name or "استخراج المباني"), flag)
+        super().__init__("GeoBuildings Explorer: " + (request.area_name or tr("استخراج المباني")), flag)
         self.request, self.events, self.feedback = request, events, feedback
         self.fetcher = fetcher or QgisFetcher(feedback)
         self.downloader = downloader or QgisDownloader(feedback)
@@ -57,7 +58,7 @@ class ExtractionTask(QgsTask):
         except (extract.ExtractionError, writer.WriteError) as exc:
             self.error = str(exc)
         except Exception as exc:  # noqa: BLE001 - never let a worker exception vanish silently
-            self.error = "خطأ غير متوقع: %s" % exc
+            self.error = tr("خطأ غير متوقع: %s") % exc
             self.events.put(("log", "error", traceback.format_exc().strip().splitlines()[-1]))
         return False
 
@@ -123,16 +124,16 @@ class ExtractionController(QObject):
             job.result = result
             job.unique_count, job.raw_count, job.duplicates = result.total, result.raw_count, result.duplicates
             job.footprint_km2 = result.footprint_km2
-            job.processed_text = "%s مبنى" % format(result.total, ",")
+            job.processed_text = tr("%s مبنى") % format(result.total, ",")
             for i in range(len(job.steps)):
                 job.set_step(i, "done")
             if result.output_path and self.request.settings.get("add_to_map"):
                 try:
                     s = self.request.settings
                     writer.add_to_project(self.iface, result.output_path, "gpkg", s["layer_name"], s["layer_name"] or "Buildings")
-                    job.add_log("success", "أُضيفت الطبقة إلى مشروع QGIS.")
+                    job.add_log("success", tr("أُضيفت الطبقة إلى مشروع QGIS."))
                 except Exception as exc:  # noqa: BLE001
-                    job.add_log("warning", "تم الحفظ لكن تعذّرت إضافة الطبقة إلى المشروع: %s" % exc)
+                    job.add_log("warning", tr("تم الحفظ لكن تعذّرت إضافة الطبقة إلى المشروع: %s") % exc)
             job.finish("done")
         elif task.error:
             self._settle_sources("failed")
@@ -144,7 +145,7 @@ class ExtractionController(QObject):
             job.finish("failed")
         else:
             self._settle_sources("stopped")
-            job.add_log("warning", "أوقف المستخدم العملية قبل اكتمالها، ولم تُحفظ أي نتائج.")
+            job.add_log("warning", tr("أوقف المستخدم العملية قبل اكتمالها، ولم تُحفظ أي نتائج."))
             job.finish("stopped")
         self.finished_flag = True
         self.on_update()

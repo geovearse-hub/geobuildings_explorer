@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 from . import data
+from .i18n import tr
 
 STATUS_TEXT = {"idle": "جاهزة", "running": "قيد المعالجة", "done": "اكتملت", "stopped": "متوقفة", "failed": "فشلت"}
 SOURCE_STATUS = {"waiting": "في الانتظار", "running": "قيد التنزيل", "done": "اكتمل", "failed": "فشل", "stopped": "متوقف"}
@@ -21,7 +22,7 @@ class SourceState:
 
     @property
     def status_text(self) -> str:
-        return SOURCE_STATUS[self.state]
+        return tr(SOURCE_STATUS[self.state])
 
 
 class JobState:
@@ -49,7 +50,7 @@ class JobState:
     # ------------------------------------------------------------------ factory
     @classmethod
     def sample_job(cls) -> "JobState":
-        job = cls("مدينة دمنهور")
+        job = cls(tr("مدينة دمنهور"))
         job.sample = True
         job.status = "running"
         job.steps = data.make_steps()
@@ -58,8 +59,8 @@ class JobState:
         job.log = [(t, lvl, msg) for t, lvl, msg in data.LOG]
         job.raw_count, job.unique_count = data.RAW_BUILDINGS, data.UNIQUE_BUILDINGS
         job.duplicates, job.footprint_km2 = data.DUPLICATES_REMOVED, data.FOOTPRINT_AREA_KM2
-        job.processed_text = "24,981 من 54,306"
-        job.eta_text = "نحو 3 دقائق"
+        job.processed_text = tr("24,981 من 54,306")
+        job.eta_text = tr("نحو 3 دقائق")
         job.started = time.time() - 272
         return job
 
@@ -75,7 +76,7 @@ class JobState:
 
     @property
     def status_text(self) -> str:
-        return STATUS_TEXT[self.status]
+        return tr(STATUS_TEXT[self.status])
 
     def current_step(self) -> int:
         """Index of the step being worked on (or the one where it stopped); the last one when everything is done."""
@@ -87,16 +88,16 @@ class JobState:
     def stage_text(self) -> str:
         n = len(self.steps)
         i = self.current_step()
-        return {"idle": "لم تبدأ المعالجة بعد", "running": "المرحلة %d من %d" % (i + 1, n),
-                "done": "اكتملت جميع المراحل", "stopped": "توقفت عند المرحلة %d من %d" % (i + 1, n),
-                "failed": "فشلت عند المرحلة %d من %d" % (i + 1, n)}[self.status]
+        return {"idle": tr("لم تبدأ المعالجة بعد"), "running": tr("المرحلة %d من %d") % (i + 1, n),
+                "done": tr("اكتملت جميع المراحل"), "stopped": tr("توقفت عند المرحلة %d من %d") % (i + 1, n),
+                "failed": tr("فشلت عند المرحلة %d من %d") % (i + 1, n)}[self.status]
 
     def stage_detail(self) -> str:
         if self.status == "idle":
-            return "حدّد المنطقة ثم اضغط «بدء استخراج المباني»."
+            return tr("حدّد المنطقة ثم اضغط «بدء استخراج المباني».")
         if self.status == "failed" and self.error:
             return self.error
-        return self.steps[self.current_step()].title
+        return tr(self.steps[self.current_step()].title)
 
     def elapsed_seconds(self) -> int:
         if self.sample:
@@ -135,7 +136,7 @@ class JobState:
         if not self.running or p < 0.03:
             return
         remaining = self.elapsed_seconds() * (1 - p) / p
-        self.eta_text = "أقل من دقيقة" if remaining < 60 else "نحو %d دقيقة" % round(remaining / 60)
+        self.eta_text = tr("أقل من دقيقة") if remaining < 60 else tr("نحو %d دقيقة") % round(remaining / 60)
 
     def apply(self, event: tuple) -> None:
         """Applies one event produced by the extraction worker (main thread only)."""

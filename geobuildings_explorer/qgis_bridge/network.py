@@ -13,6 +13,7 @@ from qgis.PyQt.QtCore import QByteArray, QThread, QUrl
 from qgis.PyQt.QtNetwork import QNetworkRequest
 
 from ..core import osm
+from ..core.i18n import tr
 
 RETRIABLE_HTTP = {408, 425, 429, 500, 502, 503, 504}
 HTTP_TEXT = {404: "الملف غير موجود (404)", 403: "الوصول مرفوض (403)", 429: "الخادم مشغول (429)", 502: "بوابة غير صالحة (502)", 503: "الخادم غير متاح مؤقتاً (503)",
@@ -41,7 +42,7 @@ class QgisFetcher:
             raise osm.Cancelled()
         if code == QgsBlockingNetworkRequest.ErrorCode.NoError:
             if not net.reply().attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute):
-                raise osm.FetchError("انتهت مهلة الاتصال", True)     # Qt aborted a silent connection and reports no error
+                raise osm.FetchError(tr("انتهت مهلة الاتصال"), True)     # Qt aborted a silent connection and reports no error
             return bytes(net.reply().content())
         status = net.reply().attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
         status = int(status) if status else 0
@@ -53,11 +54,11 @@ def _status_error(net, code) -> osm.FetchError:
     status = int(status) if status else 0
     if status:
         # a "successful" status with a failed reply means the connection broke mid-answer: worth repeating
-        exc = osm.FetchError(HTTP_TEXT.get(status, "خطأ من الخادم (%d)" % status), status in RETRIABLE_HTTP or status in (200, 206))
+        exc = osm.FetchError(tr(HTTP_TEXT[status]) if status in HTTP_TEXT else tr("خطأ من الخادم (%d)") % status, status in RETRIABLE_HTTP or status in (200, 206))
     elif code == QgsBlockingNetworkRequest.ErrorCode.TimeoutError:
-        exc = osm.FetchError("انتهت مهلة الاتصال", True)
+        exc = osm.FetchError(tr("انتهت مهلة الاتصال"), True)
     else:
-        exc = osm.FetchError("تعذّر الاتصال بالشبكة", True)
+        exc = osm.FetchError(tr("تعذّر الاتصال بالشبكة"), True)
     exc.status = status
     return exc
 
@@ -142,13 +143,13 @@ class QgisDownloader:
         reply = net.reply()
         status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
         if not status:                              # no HTTP answer at all: Qt aborted a silent connection
-            exc = osm.FetchError("انتهت مهلة الاتصال", True)
+            exc = osm.FetchError(tr("انتهت مهلة الاتصال"), True)
             exc.status = 0
             raise exc
         content = reply.content()
         announced = bytes(reply.rawHeader(b"Content-Length")).decode("ascii", "replace").strip()
         if announced.isdigit() and int(announced) != len(content):
-            exc = osm.FetchError("انقطع الاتصال قبل اكتمال الجزء", True)
+            exc = osm.FetchError(tr("انقطع الاتصال قبل اكتمال الجزء"), True)
             exc.status = 0
             raise exc
         return int(status), bytes(reply.rawHeader(b"Content-Range")).decode("ascii", "replace"), content
@@ -175,7 +176,9 @@ class QgisDownloader:
                 pass
 
     def _too_big(self, total) -> osm.FetchError:
-        return osm.FetchError("حجم الملف كبير جداً (%d ميغابايت)؛ صغّر المنطقة أو استخدم مصدراً آخر." % round(total / 1e6), False)
+        exc = osm.FetchError(tr("حجم الملف كبير جداً (%d ميغابايت)؛ صغّر المنطقة أو استخدم مصدراً آخر.") % round(total / 1e6), False)
+        exc.too_large = True
+        return exc
 
     def _download(self, call, url, dest, on_progress, max_bytes) -> None:
         too_big = []
@@ -215,7 +218,7 @@ class QgisDownloader:
         if ranges:
             self._fetch_rest(call, url, dest, ranges, total, got, on_progress)
         if os.path.getsize(dest) != total:
-            raise osm.FetchError("الملف المنزَّل ناقص", True)
+            raise osm.FetchError(tr("الملف المنزَّل ناقص"), True)
         on_progress(total, total)
 
     def _fetch_rest(self, call, url, dest, ranges, total, got, on_progress) -> None:
@@ -238,7 +241,7 @@ class QgisDownloader:
                     try:
                         status, _cr, data = self._get(call, url, first, last)
                         if status != 206 or len(data) != last - first + 1:
-                            raise osm.FetchError("جزء غير مكتمل من الملف", True)
+                            raise osm.FetchError(tr("جزء غير مكتمل من الملف"), True)
                         with lock:
                             fh.seek(first)
                             try:

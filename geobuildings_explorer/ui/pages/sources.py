@@ -7,6 +7,7 @@ from ..theme import C, SOURCE_COLOR
 from ..widgets import (BarProgress, Card, IconBadge, IconLabel, Switch, chip, dim, divider, hbox, label, set_prop,
                        vbox)
 from .base import Page
+from ...core.i18n import is_rtl, tr
 
 
 class SourceCard(QFrame):
@@ -25,26 +26,27 @@ class SourceCard(QFrame):
         names = vbox(spacing=2)
         en = label(info.english, "h2", wrap=True, ltr=True)
         names.addWidget(en)
-        names.addWidget(label(info.arabic, "muted", wrap=True))
+        if is_rtl():                                   # the Arabic name is the subtitle of the Latin one
+            names.addWidget(label(info.arabic, "muted", wrap=True))
         head.addLayout(names, 1)
         self.switch = Switch(True)
         self.switch.toggled.connect(on_toggle)
         if not self.available:
-            dim(self.switch, False, "هذا المصدر سيتوفر في مرحلة قادمة.")
+            dim(self.switch, False, tr("هذا المصدر سيتوفر في مرحلة قادمة."))
         head.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(head)
 
         origin = hbox(spacing=8)
         origin.addWidget(chip(info.origin_label, "info" if info.origin_icon == "sparkle" else "success"))
         if not self.available:
-            origin.addWidget(chip("قريباً", "warning"))
+            origin.addWidget(chip(tr("قريباً"), "warning"))
         origin.addStretch(1)
         lay.addLayout(origin)
         lay.addWidget(label(info.description, "muted", wrap=True))
         lay.addWidget(divider())
 
-        for caption, value, ltr in (("الترخيص", info.license, False), ("التغطية", info.coverage, False),
-                                    ("الصيغة", info.file_format, False), ("عدد المباني", fmt_int(info.count) if sample else ("يُحدَّد بعد الاستخراج" if self.available else "غير متاح بعد"), sample)):
+        for caption, value, ltr in ((tr("الترخيص"), info.license, False), (tr("التغطية"), info.coverage, False),
+                                    (tr("الصيغة"), info.file_format, False), (tr("عدد المباني"), fmt_int(info.count) if sample else (tr("يُحدَّد بعد الاستخراج") if self.available else tr("غير متاح بعد")), sample)):
             r = hbox(spacing=10)
             r.addWidget(label(caption, "small"))
             r.addStretch(1)
@@ -56,10 +58,10 @@ class SourceCard(QFrame):
         lay.addWidget(divider())
 
         q = hbox(spacing=8)
-        q.addWidget(label("جودة البيانات", "small"))
+        q.addWidget(label(tr("جودة البيانات"), "small"))
         q.addStretch(1)
         q.addWidget(chip(info.quality_label, "success" if info.quality >= 80 else "warning"))
-        score = label("%d من 100" % info.quality, "small")
+        score = label(tr("%d من 100") % info.quality, "small")
         q.addWidget(score)
         lay.addLayout(q)
         self.bar = BarProgress(info.quality / 100, color, 8)
@@ -107,17 +109,17 @@ class SourcesPage(Page):
         active = s.active_sources()
         for kind, card in self.cards.items():
             card.set_active(s.enabled[kind])
-        self.count_label.setText("المصادر المحددة: %d من %d" % (len(active), len(data.SOURCES)))
+        self.count_label.setText(tr("المصادر المحددة: %d من %d") % (len(active), len(data.SOURCES)))
         if s.sample:
-            self.raw_label.setText("إجمالي المباني الخام: %s" % fmt_int(sum(x.count for x in active)))
+            self.raw_label.setText(tr("إجمالي المباني الخام: %s") % fmt_int(sum(x.count for x in active)))
         else:
-            self.raw_label.setText("يُحسب عدد المباني الفعلي بعد الاستخراج")
+            self.raw_label.setText(tr("يُحسب عدد المباني الفعلي بعد الاستخراج"))
         if not active:
-            self.hint_chip.setText("اختر مصدراً واحداً على الأقل")
+            self.hint_chip.setText(tr("اختر مصدراً واحداً على الأقل"))
             set_prop(self.hint_chip, "chip", "danger")
         elif len(active) == 1:
-            self.hint_chip.setText("مصدر واحد: دون دمج")
+            self.hint_chip.setText(tr("مصدر واحد: دون دمج"))
             set_prop(self.hint_chip, "chip", "warning")
         else:
-            self.hint_chip.setText("سيجري الدمج وإزالة التكرار")
+            self.hint_chip.setText(tr("سيجري الدمج وإزالة التكرار"))
             set_prop(self.hint_chip, "chip", "success")

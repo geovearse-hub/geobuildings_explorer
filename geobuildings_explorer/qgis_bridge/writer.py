@@ -10,6 +10,7 @@ from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransfor
 from qgis.PyQt.QtCore import QMetaType, QVariant
 
 from ..core.stats import ResultSet
+from ..core.i18n import tr
 
 FORMATS = {"gpkg": ("GPKG", ".gpkg"), "shp": ("ESRI Shapefile", ".shp"), "geojson": ("GeoJSON", ".geojson"),
            "csv": ("CSV", ".csv"), "gdb": ("OpenFileGDB", ".gdb")}
@@ -30,7 +31,7 @@ def normalise_path(path: str, fmt: str) -> str:
     path = os.path.expanduser((path or "").strip())
     ext = FORMATS[fmt][1]
     if not path:
-        raise WriteError("اختر مسار ملف الإخراج أولاً.")
+        raise WriteError(tr("اختر مسار ملف الإخراج أولاً."))
     return path if path.lower().endswith(ext) else os.path.splitext(path)[0] + ext
 
 
@@ -63,7 +64,7 @@ def _fields(settings: dict, fmt: str, has_confidence: bool = False):
     names = [n for n, _ in spec]
 
     def values(b):
-        row = {"id": b.id, "type": b.type_ar, "source": b.source, "area_m2": round(b.area_m2, 2),
+        row = {"id": b.id, "type": tr(b.type_ar), "source": b.source, "area_m2": round(b.area_m2, 2),
                "perim_m": round(b.perimeter_m, 2), "confidence": round(b.confidence, 3) if b.confidence is not None else None, "height_m": b.height_m, "levels": b.levels,
                "osm_tags": "; ".join("%s=%s" % kv for kv in sorted(b.tags.items()))[:250]}
         return [row[n] for n in names]
@@ -92,7 +93,7 @@ def write_result(result: ResultSet, path: str, fmt: str, layer_name: str, epsg: 
                  progress: Optional[Callable[[float], None]] = None) -> str:
     """Writes every building of `result`; returns the final path. Raises WriteError with an Arabic message."""
     if fmt not in FORMATS or fmt not in available_formats():
-        raise WriteError("هذه الصيغة غير متاحة في نسخة QGIS الحالية.")
+        raise WriteError(tr("هذه الصيغة غير متاحة في نسخة QGIS الحالية."))
     path = normalise_path(path, fmt)
     layer_name = (layer_name or "Buildings").strip() or "Buildings"
     folder = os.path.dirname(path)
@@ -100,7 +101,7 @@ def write_result(result: ResultSet, path: str, fmt: str, layer_name: str, epsg: 
         if folder:
             os.makedirs(folder, exist_ok=True)
     except OSError as exc:
-        raise WriteError("تعذّر إنشاء المجلد: %s" % exc)
+        raise WriteError(tr("تعذّر إنشاء المجلد: %s") % exc)
 
     fields, values = _fields(settings, fmt, any(b.confidence is not None for b in result.buildings))
     crs = QgsCoordinateReferenceSystem.fromEpsgId(epsg)
@@ -125,7 +126,7 @@ def write_result(result: ResultSet, path: str, fmt: str, layer_name: str, epsg: 
     writer = QgsVectorFileWriter.create(path, fields, wkb, crs, QgsProject.instance().transformContext(), options)
     if writer is None or writer.hasError() != QgsVectorFileWriter.WriterError.NoError:
         message = writer.errorMessage() if writer is not None else ""
-        raise WriteError("تعذّر إنشاء الملف. تأكد أن المسار قابل للكتابة وأن الملف غير مفتوح في برنامج آخر. %s" % message)
+        raise WriteError(tr("تعذّر إنشاء الملف. تأكد أن المسار قابل للكتابة وأن الملف غير مفتوح في برنامج آخر. %s") % message)
 
     total = max(1, len(result.buildings))
     for i, b in enumerate(result.buildings):
@@ -136,13 +137,13 @@ def write_result(result: ResultSet, path: str, fmt: str, layer_name: str, epsg: 
             geometry.transform(xform)
         feature.setGeometry(geometry)
         if not writer.addFeature(feature):
-            raise WriteError("فشلت كتابة أحد المباني: %s" % writer.errorMessage())
+            raise WriteError(tr("فشلت كتابة أحد المباني: %s") % writer.errorMessage())
         if progress and i % 2000 == 0:
             progress(i / total)
     err, message = writer.hasError(), writer.errorMessage()
     del writer
     if err != QgsVectorFileWriter.WriterError.NoError:
-        raise WriteError("أُنهيت الكتابة بخطأ: %s" % message)
+        raise WriteError(tr("أُنهيت الكتابة بخطأ: %s") % message)
     if progress:
         progress(1.0)
     return path
@@ -154,7 +155,7 @@ def make_layer(path: str, fmt: str, layer_name: str, display_name: str) -> QgsVe
         source = "%s|layername=%s" % (path, layer_name)
     layer = QgsVectorLayer(source, display_name, "ogr")
     if not layer.isValid():
-        raise WriteError("تم الحفظ لكن تعذّر فتح الطبقة في QGIS.")
+        raise WriteError(tr("تم الحفظ لكن تعذّر فتح الطبقة في QGIS."))
     return layer
 
 

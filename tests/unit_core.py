@@ -402,7 +402,9 @@ big_calls = []
 
 def too_big(url, dest, on_progress, max_bytes=None):
     big_calls.append(max_bytes)
-    raise osm.FetchError("حجم الملف كبير جداً (2000 ميغابايت)؛ صغّر المنطقة أو استخدم مصدراً آخر.", False)
+    exc = osm.FetchError("حجم الملف كبير جداً (2000 ميغابايت)؛ صغّر المنطقة أو استخدم مصدراً آخر.", False)
+    exc.too_large = True
+    raise exc
 
 
 try:
@@ -698,6 +700,66 @@ from geobuildings_explorer.core import microsoft as _ms  # noqa: E402
 _fc = _ms.FileCache("/x", 7, "ms")
 check("cache names: stable, distinct, hex", _fc.path_for("http://a/1") == _fc.path_for("http://a/1") != _fc.path_for("http://a/2")
       and len(os.path.basename(_fc.path_for("http://a/1"))) == len("ms_") + 20)
+
+# ---- interface languages: the English catalogue covers every Arabic text of the code
+import ast, re  # noqa: E402
+from geobuildings_explorer.core import data as _data, i18n, terms as _terms  # noqa: E402
+from geobuildings_explorer.core.i18n_en import EN_TEXT  # noqa: E402
+
+_AR = re.compile(r"[\u0600-\u06FF]")
+_PKG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "geobuildings_explorer")
+_DATA_ONLY = {"العربية", "٠١٢٣٤٥٦٧٨٩", "۰۱۲۳۴۵۶۷۸۹", "٫", "،"}     # a language's own name and digit/separator tables
+_used = set()
+for _root, _, _files in os.walk(_PKG):
+    for _fn in _files:
+        if not _fn.endswith(".py") or _fn in ("i18n.py", "i18n_en.py"):
+            continue
+        _tree = ast.parse(open(os.path.join(_root, _fn), encoding="utf-8").read())
+        _docs = {id(n.body[0].value) for n in ast.walk(_tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef)) and n.body
+                 and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+        for _n in ast.walk(_tree):
+            if isinstance(_n, ast.Constant) and isinstance(_n.value, str) and _AR.search(_n.value) and id(_n) not in _docs:
+                _used.add(_n.value)
+_untranslated = sorted(_used - set(EN_TEXT) - _DATA_ONLY)
+check("english: every Arabic text in the code has a translation", not _untranslated, _untranslated[:5])
+_stale = sorted(set(EN_TEXT) - _used)
+check("english: no translation without a user in the code", not _stale, _stale[:5])
+_PH = re.compile(r"%(?:\.\d+)?[sdf%]|\{:,\}|<a[^>]*>|</a>|<span[^>]*>|</span>")
+_bad_ph = [k for k, v in EN_TEXT.items() if _PH.findall(k) != _PH.findall(v)]
+check("english: placeholders match the Arabic text, in order", not _bad_ph, _bad_ph[:3])
+check("english: translations hold no Arabic letters", not [k for k, v in EN_TEXT.items() if _AR.search(v)])
+check("english: no empty translation", all(v.strip() or k.strip() == "" for k, v in EN_TEXT.items()))
+_formats_ok = True
+for _k, _v in EN_TEXT.items():
+    if "%" in _k and "%%" not in _k and "<a" not in _k:
+        try:
+            _v % tuple(1 if t.endswith("d") else 1.5 if t.endswith("f") else "x" for t in _PH.findall(_k) if t != "%%")
+        except (TypeError, ValueError):
+            _formats_ok = False
+            print("bad format:", _k, _v)
+check("english: every translation formats with its Arabic arguments", _formats_ok)
+
+check("i18n: Arabic is the default", i18n.language() == "ar" and i18n.is_rtl() and i18n.tr("حفظ النتائج") == "حفظ النتائج")
+i18n.set_language("en")
+check("i18n: english lookup, unknown text and idempotence", i18n.tr("حفظ النتائج") == "Saving the results" and i18n.tr("نص غير موجود") == "نص غير موجود"
+      and i18n.tr(i18n.tr("حفظ النتائج")) == "Saving the results" and not i18n.is_rtl() and i18n.tr("") == "")
+check("i18n: terms follow the language", _terms.JOB_DONE % "5" == "Extraction finished: 5 buildings." and _terms.VERSION_TEXT == "Version " + _terms.VERSION
+      and _terms.APP_NAME == "GeoBuildings Explorer")
+check("i18n: data tables follow the language", _data.PRESETS[0].name == "Damanhour City" and _data.SOURCES[0].highlights[0] == "Consistent global coverage"
+      and _data.SOURCES[1].license == "CC BY 4.0 and ODbL 1.0" and _data.SOURCES[0].english == "Microsoft Global Building Footprints")
+_st = JobState("x")
+check("i18n: job texts follow the language", _st.status_text == "Ready" and _st.sources["osm"].status_text in ("Waiting", "Downloading", "Completed")
+      if hasattr(_st, "sources") and "osm" in _st.sources else _st.status_text == "Ready")
+_e_aoi = Aoi.from_bbox(0, 0, 0.0001, 0.0001, "rectangle")
+from geobuildings_explorer.core.aoi import CustomArea  # noqa: E402
+check("i18n: area names follow the language", CustomArea(_e_aoi).region == "Drawn as a rectangle on the map" and CustomArea(_e_aoi).name == "Custom area")
+i18n.set_language("ar")
+check("i18n: back to Arabic", _data.PRESETS[0].name == "مدينة دمنهور" and CustomArea(_e_aoi).name == "منطقة مخصصة" and _terms.VERSION_TEXT.startswith("الإصدار"))
+try:
+    i18n.set_language("fr")
+    check("i18n: unknown language refused", False)
+except ValueError:
+    check("i18n: unknown language refused", i18n.language() == "ar")
 
 print("unit_core: %d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

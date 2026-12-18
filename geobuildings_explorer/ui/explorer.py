@@ -4,17 +4,18 @@ from __future__ import annotations
 import os
 import time
 
-from qgis.PyQt.QtCore import QEasingCurve, QPropertyAnimation, QUrl, Qt
+from qgis.PyQt.QtCore import QEasingCurve, QPropertyAnimation, QTimer, QUrl, Qt
 from qgis.PyQt.QtGui import QDesktopServices, QIcon, QPalette, QColor
 from qgis.PyQt.QtWidgets import (QButtonGroup, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton,
                                  QScrollArea, QStackedWidget, QWidget)
 
-from ..core import data, terms
+from ..core import data, i18n, terms
 from ..core import extract as extract_mod
 from ..core.extract import Request
 from ..core.job import JobState
 from ..core.session import Session
 from .basemap import basemap
+from . import language
 from .host import Host
 from .pages.area import AreaPage
 from .pages.dashboard import DashboardPage
@@ -26,6 +27,7 @@ from .pages.sources import SourcesPage
 from .pages.statistics import StatisticsPage
 from .theme import C, RES_DIR, build_qss, font, icon_pixmap, load_fonts
 from .widgets import BarProgress, IconBadge, NavButton, Toast, chip, hbox, label, set_chip, vbox
+from ..core.i18n import tr
 
 NAV = (
     # key, icon, title, subtitle, page class
@@ -47,8 +49,6 @@ class ExplorerWindow(QWidget):
         load_fonts()
         self.setObjectName("Root")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self.setWindowTitle("%s — %s" % (terms.APP_NAME, terms.APP_TAGLINE))
         self.setWindowIcon(QIcon(os.path.join(RES_DIR, "icon.png")))
         self.setFont(font(14))
         self.setStyleSheet(build_qss())
@@ -63,13 +63,41 @@ class ExplorerWindow(QWidget):
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        outer.addWidget(self._build_sidebar())  # first widget sits on the right in RTL
-        outer.addWidget(self._build_content(), 1)
         self.toast_widget = Toast(self)
+        self._build_ui(0)
 
-        self.nav_buttons[0].setChecked(True)
-        self._update_header(0)
+    def _build_ui(self, index: int) -> None:
+        """(Re)builds everything the person sees, in the current language, around the same session."""
+        rtl = i18n.is_rtl()
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight)
+        self.setWindowTitle("%s — %s" % (terms.APP_NAME, terms.APP_TAGLINE))
+        outer = self.layout()
+        while outer.count():
+            item = outer.takeAt(0)
+            if item.widget() is not None:
+                item.widget().hide()
+                item.widget().deleteLater()
+        outer.addWidget(self._build_sidebar())  # the first widget sits at the reading start: right in Arabic, left in English
+        outer.addWidget(self._build_content(), 1)
+        self.nav_buttons[index].setChecked(True)
+        self.stack.setCurrentIndex(index)
+        self._update_header(index)
         self._on_session_changed("all")
+        self.toast_widget.raise_()
+
+    # ------------------------------------------------------------------ language
+    def request_language(self, choice: str) -> None:
+        """Called from a control that is about to be destroyed, so the rebuild waits for the next event-loop turn."""
+        QTimer.singleShot(0, lambda: self.set_language(choice))
+
+    def set_language(self, choice: str) -> None:
+        language.save_choice(choice)
+        code = language.resolve(choice, self.host.locale_name())
+        if code == i18n.language():
+            return
+        i18n.set_language(code)
+        self.toast_widget.clear()
+        self._build_ui(self.stack.currentIndex())
 
     # ------------------------------------------------------------------ construction
     def _build_sidebar(self) -> QFrame:
@@ -94,7 +122,7 @@ class ExplorerWindow(QWidget):
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         for i, (key, icon_name, title, _sub, _cls) in enumerate(NAV):
-            b = NavButton(icon_name, title)
+            b = NavButton(icon_name, tr(title))
             self.group.addButton(b, i)
             b.clicked.connect(lambda _=False, idx=i: self._switch(idx))
             lay.addWidget(b)
@@ -106,7 +134,7 @@ class ExplorerWindow(QWidget):
         card.setObjectName("Inset")
         cl = vbox((14, 12, 14, 14), 7)
         card.setLayout(cl)
-        cl.addWidget(label("المهمة الحالية", "small"))
+        cl.addWidget(label(tr("المهمة الحالية"), "small"))
         self.side_area = label("", "h3")
         cl.addWidget(self.side_area)
         self.side_bar = BarProgress(0.0, None, 7)
@@ -164,11 +192,11 @@ class ExplorerWindow(QWidget):
         bar.setObjectName("ActionBar")
         bl = hbox((28, 12, 28, 12), 10)
         bar.setLayout(bl)
-        self.btn_area = self._button("تحديد المنطقة", "Secondary", "area", C.TEAL_HI, self.select_area)
-        self.btn_start = self._button("بدء استخراج المباني", "Primary", "play", C.INK, self.start_extraction)
-        self.btn_stop = self._button("إيقاف العملية", "Danger", "stop", C.DANGER, self.stop_process)
-        self.btn_view = self._button("عرض النتائج", "Secondary", "eye", C.TEAL_HI, self.show_results)
-        self.btn_export = self._button("تصدير البيانات", "Secondary", "export", C.TEAL_HI, self.export_data)
+        self.btn_area = self._button(tr("تحديد المنطقة"), "Secondary", "area", C.TEAL_HI, self.select_area)
+        self.btn_start = self._button(tr("بدء استخراج المباني"), "Primary", "play", C.INK, self.start_extraction)
+        self.btn_stop = self._button(tr("إيقاف العملية"), "Danger", "stop", C.DANGER, self.stop_process)
+        self.btn_view = self._button(tr("عرض النتائج"), "Secondary", "eye", C.TEAL_HI, self.show_results)
+        self.btn_export = self._button(tr("تصدير البيانات"), "Secondary", "export", C.TEAL_HI, self.export_data)
         for b in (self.btn_area, self.btn_start, self.btn_stop):
             bl.addWidget(b)
         bl.addStretch(1)
@@ -180,7 +208,7 @@ class ExplorerWindow(QWidget):
         footer.setObjectName("Footer")
         fl = hbox((28, 8, 28, 8), 8)
         footer.setLayout(fl)
-        dev = QLabel('تطوير: <a href="%s" style="text-decoration:none;"><span style="color:%s;">%s</span></a>'
+        dev = QLabel(tr('تطوير: <a href="%s" style="text-decoration:none;"><span style="color:%s;">%s</span></a>')
                      % (terms.DEVELOPER_URL, C.TEAL_HI, terms.DEVELOPER_NAME))
         dev.setTextFormat(Qt.TextFormat.RichText)
         dev.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
@@ -240,8 +268,8 @@ class ExplorerWindow(QWidget):
         self._fade = anim
 
     def _update_header(self, index: int) -> None:
-        self.page_title.setText(NAV[index][2])
-        self.page_subtitle.setText(NAV[index][3])
+        self.page_title.setText(tr(NAV[index][2]))
+        self.page_subtitle.setText(tr(NAV[index][3]))
 
     # ------------------------------------------------------------------ actions
     def notify(self, text: str, tone: str = "info") -> None:
@@ -315,7 +343,7 @@ class ExplorerWindow(QWidget):
         if job.status == "done":
             failed = getattr(job.result, "failed_sources", ()) if job.result is not None else ()
             if job.unique_count and failed:
-                names = " و".join(extract_mod.SHORT.get(k, k) for k in failed)
+                names = tr(" و").join(extract_mod.SHORT.get(k, k) for k in failed)
                 self.notify(terms.JOB_PARTIAL % (format(job.unique_count, ","), names), "warning")
                 self.go("statistics")
             elif job.unique_count:
@@ -362,8 +390,8 @@ class ExplorerWindow(QWidget):
         active, total = len(s.active_sources()), len(data.SOURCES)
         tone = "success" if active == total else ("warning" if active else "danger")
         self.nav_buttons[2].set_badge("%d/%d" % (active, total), tone)
-        badge = {"running": ("%d%%" % pct, "teal"), "done": ("اكتملت", "success"), "stopped": (terms.STATUS_STOPPED, "warning"),
-                 "failed": ("فشلت", "danger"), "idle": ("", "mute")}[job.status]
+        badge = {"running": ("%d%%" % pct, "teal"), "done": (tr("اكتملت"), "success"), "stopped": (terms.STATUS_STOPPED, "warning"),
+                 "failed": (tr("فشلت"), "danger"), "idle": ("", "mute")}[job.status]
         self.nav_buttons[4].set_badge(*badge)
         tone = {"running": "teal", "done": "success", "stopped": "warning", "failed": "danger", "idle": "info"}[job.status]
         self.side_area.setText(s.area.name)

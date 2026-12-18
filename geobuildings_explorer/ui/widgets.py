@@ -7,6 +7,7 @@ from qgis.PyQt.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPe
 from qgis.PyQt.QtWidgets import (QAbstractButton, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
                                  QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
+from ..core.i18n import is_rtl, tr
 from .theme import C, font, icon_pixmap, qc, rgba
 
 AA = QPainter.RenderHint.Antialiasing
@@ -22,10 +23,16 @@ def set_prop(widget: QWidget, name: str, value) -> None:
 
 def rtl_text(text: str) -> str:
     """Latin-first strings otherwise start a left-to-right paragraph inside an Arabic layout."""
-    return "\u200f" + text if text and text[0].isascii() and text[0].isalpha() else text
+    return "\u200f" + text if is_rtl() and text and text[0].isascii() and text[0].isalpha() else text
+
+
+def leading_align() -> Qt.AlignmentFlag:
+    """Visual edge where a line starts in the current language, for left-to-right text kept inside the layout."""
+    return Qt.AlignmentFlag.AlignRight if is_rtl() else Qt.AlignmentFlag.AlignLeft
 
 
 def label(text: str = "", role: str | None = None, wrap: bool = False, ltr: bool = False) -> QLabel:
+    text = tr(text)
     lab = QLabel(text if ltr else rtl_text(text))
     if role:
         lab.setProperty("role", role)
@@ -37,7 +44,7 @@ def label(text: str = "", role: str | None = None, wrap: bool = False, ltr: bool
 
 
 def chip(text: str, tone: str = "teal") -> QLabel:
-    lab = QLabel(text)
+    lab = QLabel(tr(text))
     lab.setProperty("chip", tone)
     lab.setAlignment(Qt.AlignmentFlag.AlignCenter)
     lab.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
@@ -46,7 +53,7 @@ def chip(text: str, tone: str = "teal") -> QLabel:
 
 
 def set_chip(lab: QLabel, text: str, tone: str) -> None:
-    lab.setText(text)
+    lab.setText(tr(text))
     set_prop(lab, "chip", tone)
 
 
@@ -161,7 +168,7 @@ class StatCard(Card):
         top.addWidget(IconBadge(icon_name, color, 34, 17))
         top.addWidget(label(caption, "muted"), 1)
         lay.addLayout(top)
-        self.value = label(value, "num")
+        self.value = label(value, "num")   # label() translates its text
         self.value.setStyleSheet("QLabel { font-size: 30px; font-weight: 700; color: %s; }" % C.TEXT)
         lay.addWidget(self.value)
         self.hint = label(hint, "small", wrap=True)
@@ -170,9 +177,9 @@ class StatCard(Card):
         lay.addStretch(1)
 
     def set_value(self, text: str, hint: str | None = None) -> None:
-        self.value.setText(text)
+        self.value.setText(tr(text))
         if hint is not None:
-            self.hint.setText(hint)
+            self.hint.setText(tr(hint))
 
 
 class Tile(QFrame):
@@ -283,7 +290,7 @@ class Switch(QAbstractButton):
 class CheckBox(QAbstractButton):
     def __init__(self, text: str, checked: bool = False, parent=None):
         super().__init__(parent)
-        self.setText(text)
+        self.setText(tr(text))
         self.setCheckable(True)
         self.setChecked(checked)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -309,12 +316,12 @@ class CheckBox(QAbstractButton):
             p.drawPixmap(QPointF(rect.x() + 3, rect.y() + 3), icon_pixmap("check", C.INK, 14, 2.6))
         p.setPen(QColor(C.TEXT))
         p.setFont(self.font())
-        tr = QRectF(0, 0, self.width() - box - 10, self.height())
+        text_rect = QRectF(0, 0, self.width() - box - 10, self.height())
         if rtl:
-            p.drawText(tr, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())  # leading edge = right in RTL
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())  # leading edge = right in RTL
         else:
-            tr.moveLeft(box + 10)
-            p.drawText(tr, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+            text_rect.moveLeft(box + 10)
+            p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
 
 
 class BarProgress(QWidget):
@@ -421,7 +428,7 @@ class NavButton(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(50)
         self.setMouseTracking(True)
-        self._icon, self._title = icon_name, title
+        self._icon, self._title = icon_name, tr(title)
         self._badge, self._tone, self._hover = "", "mute", False
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
@@ -515,7 +522,7 @@ class Toast(QFrame):
         icon_name, color = {"info": ("info", C.TEAL_HI), "warning": ("warning", C.WARNING),
                             "success": ("check", C.SUCCESS), "error": ("close", C.DANGER)}.get(tone, ("info", C.TEAL_HI))
         self._icon.set_icon(icon_name, color)
-        self._text.setText(text)
+        self._text.setText(tr(text))
         self.adjustSize()
         self.reposition()
         self._hiding = False
@@ -526,6 +533,14 @@ class Toast(QFrame):
         self._anim.setEndValue(1.0)
         self._anim.start()
         self._timer.start(6500 if tone in ("error", "warning") else 3500)
+
+    def clear(self) -> None:
+        """Drops the message that is showing (it would stay in the old language)."""
+        self._timer.stop()
+        self._anim.stop()
+        self._fx.setOpacity(0.0)
+        self._text.setText("")
+        self.hide()
 
     def reposition(self) -> None:
         parent = self.parentWidget()

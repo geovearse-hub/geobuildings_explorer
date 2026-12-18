@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
 from .geom import rect_intersects_ring
+from .i18n import tr
 
 Point = Tuple[float, float]
 # the public instances listed on the OpenStreetMap wiki (Overpass_API page); tried in turn when one fails
@@ -56,7 +57,7 @@ class RawBuilding:
 
     @property
     def type_ar(self) -> str:
-        return _TYPE_LOOKUP.get(self.tags.get("building", "yes"), "غير مصنّف")
+        return _TYPE_LOOKUP.get(self.tags.get("building", "yes"), tr("غير مصنّف"))
 
     @property
     def levels(self) -> Optional[int]:
@@ -77,6 +78,7 @@ class FetchError(Exception):
         self.retriable = retriable
         self.wait: Optional[float] = None     # seconds to wait before the next try; None = the normal back-off
         self.status = 0                        # HTTP status when there was one
+        self.too_large = False                 # the file exceeds the size limit (do not try other layouts)
 
 
 class Cancelled(Exception):
@@ -287,7 +289,7 @@ def fetch_overpass(fetcher: Fetcher, query: str, tries: int = 5, sleep: Callable
             doc = json.loads(raw.decode("utf-8"))
         except ValueError:
             seen = describe_body(raw)
-            raise failure("ردّ فارغ" if not seen else "ردّ غير مفهوم: «%s»" % seen, bool(_BUSY.search(seen)))
+            raise failure(tr("ردّ فارغ") if not seen else tr("ردّ غير مفهوم: «%s»") % seen, bool(_BUSY.search(seen)))
         remark = str(doc.get("remark", ""))
         if "runtime error" in remark or "out of memory" in remark:
             raise failure(remark[:120], True)

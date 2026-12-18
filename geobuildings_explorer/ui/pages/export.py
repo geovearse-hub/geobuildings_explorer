@@ -8,6 +8,7 @@ from ...core.data import fmt_int
 from ..theme import C, icon
 from ..widgets import CheckBox, SectionCard, Tile, chip, clear_layout, divider, hbox, label, rtl_text, vbox
 from .base import Page, choose_save_path, fact
+from ...core.i18n import tr
 
 LTR = Qt.LayoutDirection.LeftToRight
 EXT = {"gpkg": ".gpkg", "shp": ".shp", "geojson": ".geojson", "csv": ".csv", "gdb": ".gdb"}
@@ -18,7 +19,7 @@ FILTER = {"gpkg": "GeoPackage (*.gpkg)", "shp": "Shapefile (*.shp)", "geojson": 
 
 def _size_text(count: int, fmt: str) -> str:
     mb = count * BYTES_PER_BUILDING[fmt] / 1e6
-    return "نحو %.1f ميغابايت" % mb if mb >= 0.1 else "أقل من 0.1 ميغابايت"
+    return tr("نحو %.1f ميغابايت") % mb if mb >= 0.1 else tr("أقل من 0.1 ميغابايت")
 
 
 class ExportPage(Page):
@@ -26,12 +27,12 @@ class ExportPage(Page):
         row = hbox(spacing=16)
         available = self.host.export_formats()
 
-        formats = SectionCard("صيغة الإخراج", "export", "اختر الصيغة التي تناسب برنامجك", C.TEAL)
+        formats = SectionCard(tr("صيغة الإخراج"), "export", tr("اختر الصيغة التي تناسب برنامجك"), C.TEAL)
         self.tiles = {}
         for key, name, ext, desc, size, icon_name in data.EXPORT_FORMATS:
             if key not in available:
                 continue
-            trailing = chip("موصى به", "teal") if key == "gpkg" else (label(size, "small") if self.session.sample else None)
+            trailing = chip(tr("موصى به"), "teal") if key == "gpkg" else (label(size, "small") if self.session.sample else None)
             t = Tile(icon_name, "%s  (%s)" % (name, ext), desc, C.TEAL, trailing)
             t.clicked.connect(lambda k=key: self.session.set_export_format(k))
             formats.body.addWidget(t)
@@ -41,41 +42,41 @@ class ExportPage(Page):
         row.addWidget(formats, 6)
 
         right = vbox(spacing=16)
-        dest = SectionCard("الوجهة", "folder", "مكان الحفظ واسم الطبقة", C.GOOGLE)
-        dest.body.addWidget(label("مسار الملف", "h3"))
+        dest = SectionCard(tr("الوجهة"), "folder", tr("مكان الحفظ واسم الطبقة"), C.GOOGLE)
+        dest.body.addWidget(label(tr("مسار الملف"), "h3"))
         pr = hbox(spacing=8)
         self.path = QLineEdit(self.session.settings["output_path"])
         self.path.setLayoutDirection(LTR)
         pr.addWidget(self.path, 1)
-        browse = QPushButton("استعراض")
+        browse = QPushButton(tr("استعراض"))
         browse.setObjectName("Secondary")
         browse.setCursor(Qt.CursorShape.PointingHandCursor)
         browse.clicked.connect(self._browse)
         pr.addWidget(browse)
         dest.body.addLayout(pr)
-        dest.body.addWidget(label("اسم الطبقة", "h3"))
+        dest.body.addWidget(label(tr("اسم الطبقة"), "h3"))
         self.layer = QLineEdit(self.session.settings["layer_name"])
         self.layer.setLayoutDirection(LTR)
         dest.body.addWidget(self.layer)
         dest.body.addWidget(divider())
-        self.add_cb = CheckBox("إضافة الطبقة إلى مشروع QGIS بعد التصدير", True)
+        self.add_cb = CheckBox(tr("إضافة الطبقة إلى مشروع QGIS بعد التصدير"), True)
         dest.body.addWidget(self.add_cb)
         if self.session.sample:
-            dest.body.addWidget(CheckBox("تضمين جدول الخصائص كاملاً", True))
+            dest.body.addWidget(CheckBox(tr("تضمين جدول الخصائص كاملاً"), True))
         else:
-            dest.body.addWidget(label("الحقول المصدَّرة تُحدَّد من صفحة «إعدادات الاستخراج».", "small", wrap=True))
+            dest.body.addWidget(label(tr("الحقول المصدَّرة تُحدَّد من صفحة «إعدادات الاستخراج»."), "small", wrap=True))
         right.addWidget(dest)
 
-        summary = SectionCard("ملخص التصدير", "check", None, C.SUCCESS)
-        f1, self.f_format = fact("الصيغة")
-        f2, self.f_count = fact("عدد المباني", "—", ltr=True)
-        f3, self.f_size = fact("الحجم التقريبي")
+        summary = SectionCard(tr("ملخص التصدير"), "check", None, C.SUCCESS)
+        f1, self.f_format = fact(tr("الصيغة"))
+        f2, self.f_count = fact(tr("عدد المباني"), "—", ltr=True)
+        f3, self.f_size = fact(tr("الحجم التقريبي"))
         summary.body.addWidget(f1)
         pair = hbox(spacing=10)
         pair.addWidget(f2, 1)
         pair.addWidget(f3, 1)
         summary.body.addLayout(pair)
-        btn = QPushButton("تصدير البيانات")
+        btn = QPushButton(tr("تصدير البيانات"))
         btn.setObjectName("Primary")
         btn.setIcon(icon("export", C.INK, 18))
         btn.setMinimumHeight(48)
@@ -87,7 +88,7 @@ class ExportPage(Page):
         row.addLayout(right, 5)
         self.root.addLayout(row)
 
-        self.hist = SectionCard("عمليات التصدير السابقة", "clock", None, C.MICROSOFT)
+        self.hist = SectionCard(tr("عمليات التصدير السابقة"), "clock", None, C.MICROSOFT)
         self._hist_key = None
         self.root.addWidget(self.hist)
         self._last_format = self.session.export_format
@@ -95,7 +96,7 @@ class ExportPage(Page):
     # ------------------------------------------------------------------ actions
     def _browse(self):
         fmt = self.session.export_format
-        path = choose_save_path(self, self.path.text(), "ملف الإخراج", FILTER[fmt])
+        path = choose_save_path(self, self.path.text(), tr("ملف الإخراج"), FILTER[fmt])
         if path:
             self.path.setText(self._with_ext(path, fmt))
 
@@ -122,7 +123,7 @@ class ExportPage(Page):
             self.notify(error, "error")
             return
         icon_name = next(f[5] for f in data.EXPORT_FORMATS if f[0] == fmt)
-        s.add_export(os.path.basename(final), "%s مبنى بصيغة %s" % (fmt_int(result.total), next(f[1] for f in data.EXPORT_FORMATS if f[0] == fmt)), icon_name)
+        s.add_export(os.path.basename(final), result.total, next(f[1] for f in data.EXPORT_FORMATS if f[0] == fmt), icon_name)
         self.path.setText(final)
         self.notify(terms.EXPORT_DONE % os.path.basename(final), "success")
 
@@ -143,13 +144,13 @@ class ExportPage(Page):
     # ------------------------------------------------------------------ view
     def _sync_history(self):
         s = self.session
-        rows = data.EXPORT_HISTORY if s.sample else s.exports
+        rows = data.EXPORT_HISTORY if s.sample else s.export_rows()
         if rows == self._hist_key:
             return
         self._hist_key = list(rows)
         clear_layout(self.hist.body)
         if not rows:
-            self.hist.body.addWidget(label("لم تُصدَّر أي نتائج في هذه الجلسة بعد.", "muted"))
+            self.hist.body.addWidget(label(tr("لم تُصدَّر أي نتائج في هذه الجلسة بعد."), "muted"))
         for name, desc, when, icon_name in rows:
             t = Tile(icon_name, name, desc, C.MICROSOFT, label(when, "small"), obj="Row")
             t.setCursor(Qt.CursorShape.ArrowCursor)
@@ -166,7 +167,7 @@ class ExportPage(Page):
             self._last_format = key
             self.path.setText(self._with_ext(self.path.text(), key))
         if s.sample:
-            self.f_size.setText(fmt[4])
+            self.f_size.setText(tr(fmt[4]))
         else:
             res = s.job.result
             self.f_count.setText(fmt_int(res.total) if res else "—")
