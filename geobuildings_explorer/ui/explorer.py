@@ -25,7 +25,7 @@ from .pages.processing import ProcessingPage
 from .pages.settings import SettingsPage
 from .pages.sources import SourcesPage
 from .pages.statistics import StatisticsPage
-from .theme import C, RES_DIR, build_qss, font, icon_pixmap, load_fonts
+from .theme import C, RES_DIR, build_qss, font, icon, icon_pixmap, load_fonts
 from .widgets import BarProgress, IconBadge, NavButton, Toast, chip, hbox, label, set_chip, vbox
 from ..core.i18n import tr
 
@@ -86,6 +86,9 @@ class ExplorerWindow(QWidget):
         self.toast_widget.raise_()
 
     # ------------------------------------------------------------------ language
+    def toggle_language(self) -> None:
+        self.request_language(i18n.EN if i18n.is_rtl() else i18n.AR)
+
     def request_language(self, choice: str) -> None:
         """Called from a control that is about to be destroyed, so the rebuild waits for the next event-loop turn."""
         QTimer.singleShot(0, lambda: self.set_language(choice))
@@ -164,6 +167,14 @@ class ExplorerWindow(QWidget):
         col.addWidget(self.page_title)
         col.addWidget(self.page_subtitle)
         hl.addLayout(col, 1)
+        # one click flips the language; the button names the language it switches to, in that language
+        self.lang_btn = QPushButton("English" if i18n.is_rtl() else "العربية")
+        self.lang_btn.setObjectName("Ghost")
+        self.lang_btn.setIcon(icon("globe", C.MUTE, 16))
+        self.lang_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lang_btn.setMinimumHeight(34)
+        self.lang_btn.clicked.connect(lambda _=False: self.toggle_language())
+        hl.addWidget(self.lang_btn)
         if self.host.available:
             mode = chip(terms.CONNECTED, "success")
             mode.setToolTip(terms.CONNECTED_HINT)

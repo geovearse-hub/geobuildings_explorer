@@ -82,12 +82,12 @@ session = w.session
 check("starts in Arabic, right to left", i18n.language() == "ar" and w.layoutDirection() == Qt.LayoutDirection.RightToLeft)
 ar_title = w.page_title.text()
 
-# --- switch to English through the language control on the settings page
+# --- one header button flips the language (it names the language it switches to)
 w.go("settings")
-page = w.pages["settings"]
-check("language control lists automatic / Arabic / English", [page.language_combo.itemText(i) for i in range(3)][1:] == ["العربية", "English"])
+check("header button names the other language", w.lang_btn.text() == "English")
+check("no language card on the settings page", not [t for t in texts(w.pages["settings"]) if t in ("English", "تلقائي (لغة QGIS)")])
 w.pages["settings"].session.set_setting("min_area", 20)
-page.language_combo.setCurrentIndex(2)
+w.lang_btn.click()
 pump()
 check("english: language switched, same session", i18n.language() == "en" and w.session is session)
 check("english: window is left to right, sidebar on the left", w.layoutDirection() == Qt.LayoutDirection.LeftToRight
@@ -95,7 +95,7 @@ check("english: window is left to right, sidebar on the left", w.layoutDirection
 check("english: the page stays on settings and settings survive", w.current_key == "settings" and session.settings["min_area"] == 20)
 check("english: choice saved", language.saved_choice() == "en")
 check("english: header and window title", w.page_title.text() == "Extraction settings" and w.windowTitle().endswith("Geographic building explorer"), (w.page_title.text(), w.windowTitle()))
-check("english: language control follows the saved choice", w.pages["settings"].language_combo.currentIndex() == 2)
+check("english: the button now offers Arabic", w.lang_btn.text() == "العربية")
 check("english: settings page is rebuilt with the stored value", w.pages["settings"].session.settings["min_area"] == 20)
 
 # --- no Arabic anywhere on any page (sample mode shows every table)
@@ -122,10 +122,11 @@ w.go("dashboard")
 check("english: sample data tables translated",
       data.PRESETS[1].name == "Alexandria, city center" and data.RECORDS[4][4] == "تجاري" and i18n.tr(data.RECORDS[4][4]) == "Commercial")
 
-# --- back to Arabic from the new settings page
+# --- back to Arabic with the same button
 w.go("settings")
-w.pages["settings"].language_combo.setCurrentIndex(1)
+w.lang_btn.click()
 pump()
+check("arabic: switched back, button offers English again", w.lang_btn.text() == "English")
 check("arabic: switched back, right to left", i18n.language() == "ar" and w.layoutDirection() == Qt.LayoutDirection.RightToLeft
       and w.page_title.text() == "إعدادات الاستخراج" and language.saved_choice() == "ar")
 for key in [n[0] for n in ex.NAV]:

@@ -119,7 +119,8 @@ check("english: export toast and history", win.toast_widget._text.text().startsw
 # --- round trip to Arabic with results on screen
 before_result = s.job.result
 win.go("dashboard"); pump(100)
-win.set_language("ar"); pump(300)
+check("english: header button offers Arabic", win.lang_btn.text() == "العربية")
+win.lang_btn.click(); pump(300)
 check("arabic: same session and results kept", win.session is s and s.job.result is before_result and win.current_key == "dashboard")
 check("arabic: right to left, texts Arabic", i18n.language() == "ar" and win.page_title.text() == "لوحة التحكم الرئيسية" and saved_choice() == "ar")
 check("arabic: history rows follow", s.history_rows()[0][3] == "مكتملة" and "مبنى" in s.history_rows()[0][2], s.history_rows())
@@ -131,7 +132,7 @@ ex = win.pages["export"]
 ex.path.setText(os.path.join(tmp, "exports", "arabic.gpkg"))
 win.export_data(); pump(300)
 check("arabic: export still works after the switch", os.path.isfile(os.path.join(tmp, "exports", "arabic.gpkg")) and win.toast_widget._text.text().startswith("تم التصدير"), win.toast_widget._text.text())
-win.go("statistics"); win.set_language("en"); pump(200)
+win.go("statistics"); check("arabic: header button offers English", win.lang_btn.text() == "English"); win.lang_btn.click(); pump(200)
 check("english again: window rebuilt", win.page_title.text() == "Building statistics" and not arabic_in(win), win.page_title.text())
 
 plugin.unload(); pump(50)

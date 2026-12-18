@@ -2,7 +2,6 @@ from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QComboBox, QFrame, QGridLayout, QLineEdit, QPushButton
 
 from ...core import data, terms
-from .. import language
 from ..theme import C, icon
 from ..widgets import CheckBox, SectionCard, SettingRow, SliderRow, Switch, dim, divider, hbox, label, vbox
 from .base import Page, choose_save_path
@@ -88,8 +87,6 @@ class SettingsPage(Page):
         out.body.addWidget(SettingRow(tr("إضافة النتائج إلى المشروع"), tr("تُضاف الطبقة إلى مشروع QGIS الحالي بعد الانتهاء."), self._switch("add_to_map")))
         left.addWidget(out)
 
-        left.addStretch(1)
-        right.addWidget(self._language_card())
         cols.addLayout(right, 1)
         cols.addLayout(left, 1)
         self.root.addLayout(cols)
@@ -99,19 +96,6 @@ class SettingsPage(Page):
             merge.body.addWidget(label(tr("عند تطابق مبنيين من مصدرين: الدمج الموصى به يُبقي مضلع OpenStreetMap لأنه يحمل نوع المبنى، "
                                        "و«الأولوية لمصدر واحد» تُبقي مضلع Microsoft أولاً ثم Google ثم OpenStreetMap."), "small", wrap=True))
             self._apply_availability()
-
-    # -------------------------------------------------------------- language
-    def _language_card(self):
-        card = SectionCard(tr("لغة الواجهة"), "globe", tr("تُحفظ في إعدادات QGIS وتنطبق فوراً."), C.TEAL)
-        combo = QComboBox()
-        # every language is named in its own language so it can always be found
-        combo.addItems([tr("تلقائي (لغة QGIS)"), "العربية", "English"])
-        combo.setCursor(Qt.CursorShape.PointingHandCursor)
-        combo.setCurrentIndex(language.CHOICES.index(language.saved_choice()))
-        combo.currentIndexChanged.connect(lambda i: self.shell.request_language(language.CHOICES[i]))
-        self.language_combo = combo
-        card.body.addWidget(combo)
-        return card
 
     # -------------------------------------------------------------- bound controls
     def _slider(self, key, title, desc, lo, hi, step, fmt):

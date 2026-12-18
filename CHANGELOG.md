@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.6.0
-- English interface next to the Arabic one. The language follows QGIS by default (Arabic when QGIS runs in Arabic, English otherwise) and can be changed under Extraction settings > Interface language; it applies immediately and keeps the current area, settings and results. The layout mirrors with the language, and the `type` attribute of exported buildings follows it.
+- English interface next to the Arabic one. The language follows QGIS by default (Arabic when QGIS runs in Arabic, English otherwise) and is flipped with one button in the window header; it applies immediately and keeps the current area, settings and results. The layout mirrors with the language, and the `type` attribute of exported buildings follows it.
 - Fixed the ambiguous variable name reported by the repository's informational Flake8 check.
 
 ## 0.5.5
