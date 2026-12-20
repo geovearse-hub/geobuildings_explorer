@@ -9,8 +9,9 @@ from .stats import Building
 
 CELL = 0.002          # degrees (~200 m) for the candidate index
 # strategy index (see data.MERGE_STRATEGIES) -> source priority; None means "no merging"
-PRIORITY = {0: ["osm", "microsoft", "google"],       # recommended: OSM wins because it carries the building type
-            1: ["microsoft", "google", "osm"],       # one source takes priority, in the order of the source cards
+PRIORITY = {0: ["osm", "overture", "microsoft", "google"],       # recommended: OSM wins because it carries the building type; Overture (itself
+                                                                  # a merge of OSM and the AI sources, with heights) comes before the raw AI footprints
+            1: ["microsoft", "google", "osm", "overture"],       # one source takes priority, in the order of the source cards
             2: None}
 
 Poly = List[List[Point]]

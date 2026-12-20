@@ -14,6 +14,7 @@ from ..core.job import JobState
 from . import writer
 from .geos import geos_overlap
 from .network import QgisDownloader, QgisFetcher
+from .overture import OvertureReader
 from ..core.i18n import tr
 
 DRAIN_MS = 200
@@ -25,12 +26,13 @@ def cache_folder() -> str:
 
 
 class ExtractionTask(QgsTask):
-    def __init__(self, request: extract.Request, events: "queue.Queue", feedback: QgsFeedback, fetcher=None, downloader=None):
+    def __init__(self, request: extract.Request, events: "queue.Queue", feedback: QgsFeedback, fetcher=None, downloader=None, overture_reader=None):
         flag = getattr(QgsTask, "CanCancel", None) or QgsTask.Flag.CanCancel
         super().__init__("GeoBuildings Explorer: " + (request.area_name or tr("استخراج المباني")), flag)
         self.request, self.events, self.feedback = request, events, feedback
         self.fetcher = fetcher or QgisFetcher(feedback)
         self.downloader = downloader or QgisDownloader(feedback)
+        self.overture_reader = overture_reader or OvertureReader()
         self.result = None
         self.error = ""
         self.on_done: Callable = None
@@ -51,7 +53,7 @@ class ExtractionTask(QgsTask):
     def run(self) -> bool:
         try:
             self.result = extract.run_extraction(self.request, self.fetcher, self._emit, self._cancelled, save=self._save,
-                                                   download=self.downloader, overlap_area=geos_overlap)
+                                                   download=self.downloader, overlap_area=geos_overlap, overture_reader=self.overture_reader)
             return True
         except osm.Cancelled:
             return False
@@ -71,14 +73,14 @@ class ExtractionController(QObject):
     """Owns the task and a timer that moves worker events into the JobState."""
 
     def __init__(self, iface, request: extract.Request, job: JobState, on_update: Callable[[], None],
-                 on_finished: Callable[[JobState], None], fetcher=None, downloader=None, parent=None):
+                 on_finished: Callable[[JobState], None], fetcher=None, downloader=None, overture_reader=None, parent=None):
         super().__init__(parent)
         self.iface, self.request, self.job = iface, request, job
         self.on_update, self.on_finished = on_update, on_finished
         self.events: "queue.Queue" = queue.Queue()
         self.feedback = QgsFeedback()
         request.cache_dir = request.cache_dir or cache_folder()
-        self.task = ExtractionTask(request, self.events, self.feedback, fetcher, downloader)
+        self.task = ExtractionTask(request, self.events, self.feedback, fetcher, downloader, overture_reader)
         self.task.on_done = self._done
         self.timer = QTimer(self)
         self.timer.setInterval(DRAIN_MS)

@@ -17,7 +17,8 @@ from ..core.i18n import tr
 
 AA = QPainter.RenderHint.Antialiasing
 OUTLINE = [(.18, .24), (.46, .11), (.78, .19), (.90, .47), (.80, .80), (.52, .90), (.22, .78), (.10, .50)]
-SOURCES = ("microsoft", "google", "osm")
+SOURCES = ("microsoft", "google", "osm", "overture")
+DEMO_SOURCES = SOURCES[:3]     # the stock picture without data keeps its original three colours
 
 
 class FootprintMap(QWidget):
@@ -26,7 +27,7 @@ class FootprintMap(QWidget):
     def __init__(self, seed: int = 7, density: float = 0.85, radius: int = 14, parent=None):
         super().__init__(parent)
         self.seed, self.density, self.radius = seed, density, radius
-        self.show_source = {"microsoft": True, "google": True, "osm": True}
+        self.show_source = {kind: True for kind in SOURCES}
         self.color_by_source = True
         self.show_area = True
         self.show_grid = True
@@ -190,7 +191,7 @@ class FootprintMap(QWidget):
             for j in range(len(ys) - 1):
                 x0, x1, y0, y1 = xs[i] + gap / 2, xs[i + 1] - gap / 2, ys[j] + gap / 2, ys[j + 1] - gap / 2
                 roll = rnd.random()
-                block_src = SOURCES[0] if roll < .40 else SOURCES[1] if roll < .76 else SOURCES[2]
+                block_src = DEMO_SOURCES[0] if roll < .40 else DEMO_SOURCES[1] if roll < .76 else DEMO_SOURCES[2]
                 lot = unit * (0.014 + rnd.random() * 0.010)
                 nx, ny = max(1, int((x1 - x0) / lot)), max(1, int((y1 - y0) / lot))
                 lw, lh = (x1 - x0) / nx, (y1 - y0) / ny
@@ -208,7 +209,7 @@ class FootprintMap(QWidget):
                         dist = min(1.0, math.hypot((cx - w / 2) / (w / 2), (cy - h / 2) / (h / 2)) / 1.2)
                         if keep > self.density * (1 - 0.55 * dist * dist):
                             continue
-                        src = block_src if src_roll < 0.72 else SOURCES[int(src_roll * 97) % 3]
+                        src = block_src if src_roll < 0.72 else DEMO_SOURCES[int(src_roll * 97) % 3]
                         bw, bh = lw * size / 2, lh * size / 2
                         pts = [QPointF(cx + px * ca - py * sa, cy + px * sa + py * ca)
                                for px, py in ((-bw, -bh), (bw, -bh), (bw, bh), (-bw, bh))]

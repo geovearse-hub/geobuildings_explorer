@@ -35,7 +35,7 @@ class DashboardPage(Page):
         col.addSpacing(4)
         legend = hbox(spacing=16)
         self.legend = {}
-        for kind in ("microsoft", "google", "osm"):
+        for kind in ("microsoft", "google", "osm", "overture"):
             dot = Dot(SOURCE_COLOR[kind], 10)
             text = label(SHORT_NAME[kind], "muted", ltr=True)
             legend.addWidget(dot)
@@ -106,7 +106,7 @@ class DashboardPage(Page):
         self.map.set_footprints(s.footprints())
         self.map.configure(seed=a.seed, width_km=a.width_km, caption=a.name, ring=s.map_ring())
         active = len(s.active_sources())
-        self.c_sources.set_value(tr("%d من 3") % active, " · ".join(SHORT_NAME[x.kind] for x in s.active_sources()) or tr("لم يُحدَّد أي مصدر"))
+        self.c_sources.set_value(tr("%d من %d") % (active, len(data.SOURCES)), " · ".join(SHORT_NAME[x.kind] for x in s.active_sources()) or tr("لم يُحدَّد أي مصدر"))
         job = s.job
         self.c_unique.set_value(fmt_int(job.unique_count) if job.unique_count else "—",
                                 (tr("بعد إزالة %s مبنى مكرراً") % fmt_int(job.duplicates)) if job.sample else

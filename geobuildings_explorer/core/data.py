@@ -15,7 +15,7 @@ DUPLICATES_REMOVED = 63418
 UNIQUE_BUILDINGS = 131089
 FOOTPRINT_AREA_KM2 = 12.6
 
-MICROSOFT, GOOGLE, OSM = "microsoft", "google", "osm"
+MICROSOFT, GOOGLE, OSM, OVERTURE = "microsoft", "google", "osm", "overture"
 
 
 def fmt_int(value: int) -> str:
@@ -113,6 +113,7 @@ class SourceInfo(_Localized):
     quality_label: str
     highlights: List[str]
     enabled: bool = True
+    in_sample: bool = True      # part of the demo numbers (which add up exactly to the three sources above); real-only sources are False
 
 
 SOURCES: List[SourceInfo] = [
@@ -134,6 +135,13 @@ SOURCES: List[SourceInfo] = [
         "مساهمات مجتمعية", "users", "ODbL 1.0", "عالمية، والجودة تتفاوت", "OSM XML / PBF",
         54306, 68, "جيدة",
         ["أوصاف غنية: النوع والطوابق", "تحديث مستمر من المتطوعين", "الاكتمال يتفاوت من منطقة لأخرى"]),
+    SourceInfo(
+        OVERTURE, "Overture Maps Buildings", "مباني Overture Maps",
+        "طبقة مبانٍ تجمع OpenStreetMap وEsri Community Maps ومضلعات Microsoft وGoogle في بيانات واحدة منقّاة من التكرار، مع ارتفاع المبنى وعدد طوابقه عند توفرهما.",
+        "مدموجة من عدة مصادر", "layers", "ODbL 1.0", "عالمية", "GeoParquet عبر GDAL",
+        0, 88, "ممتازة",
+        ["مدموجة ومنقّاة من التكرار بين المصادر", "ارتفاع وعدد طوابق عند توفرها", "معرّف ثابت لكل مبنى بين الإصدارات"],
+        in_sample=False),
 ]
 
 # (kind, english, total, progress %, status)
@@ -233,7 +241,7 @@ EXPORT_HISTORY = [
     ("Wadi_Natrun.shp", "18,742 مبنى بصيغة Shapefile", "قبل 3 أيام", "file"),
 ]
 
-AVAILABLE_SOURCES = ("osm", "microsoft", "google")      # sources the extraction can really read
+AVAILABLE_SOURCES = ("osm", "microsoft", "google", "overture")      # sources the extraction can really read
 MERGE_STRATEGIES = ["دمج وإزالة التكرار (موصى به)", "إعطاء الأولوية لمصدر واحد", "الاحتفاظ بجميع المصادر دون دمج"]
 COORDINATE_SYSTEMS = [
     "WGS 84 (EPSG:4326)",

@@ -116,7 +116,7 @@ def compute_stats(result: ResultSet) -> ResultStats:
         types[b.type_ar] = types.get(b.type_ar, 0) + 1
         sources[b.source] = sources.get(b.source, 0) + 1
     by_type = sorted(types.items(), key=lambda kv: -kv[1])
-    names = {"microsoft": "Microsoft", "google": "Google", "osm": "OpenStreetMap"}
+    names = {"microsoft": "Microsoft", "google": "Google", "osm": "OpenStreetMap", "overture": "Overture"}
     by_source = [(k, names.get(k, k), v) for k, v in sorted(sources.items(), key=lambda kv: -kv[1])]
 
     fractions = _zone_fractions(aoi)

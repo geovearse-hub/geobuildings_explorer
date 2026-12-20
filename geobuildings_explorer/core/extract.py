@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
-from . import google, merge, microsoft, osm, s2
+from . import google, merge, microsoft, osm, overture, s2
 from .aoi import Aoi
 from .geom import polygon_area_m2, point_in_ring, ring_centroid, ring_perimeter_m, simplify_ring
 from .stats import Building, ResultSet
@@ -32,9 +32,11 @@ MIN_REQUEST_GAP = 0.3        # seconds between Overpass requests, so empty tiles
 METER_MIN_S = 2.0           # no speed lines in the first seconds, when the estimate is still noise
 WAIT_NOTICE_S = 20.0         # a log line this often while the server is silent
 STEP_VALIDATE, STEP_PREPARE, STEP_EXTRACT, STEP_MERGE, STEP_SAVE = range(5)
-IMPLEMENTED = ("osm", "microsoft", "google")     # the quick one first: a problem with it shows before any big download
-NAMES = {"osm": "OpenStreetMap", "microsoft": "Microsoft Global Building Footprints", "google": "Google Open Buildings"}
-SHORT = {"osm": "OpenStreetMap", "microsoft": "Microsoft", "google": "Google"}
+IMPLEMENTED = ("osm", "microsoft", "google", "overture")     # the quick one first: a problem with it shows before any big download
+NAMES = {"osm": "OpenStreetMap", "microsoft": "Microsoft Global Building Footprints", "google": "Google Open Buildings",
+         "overture": "Overture Maps Buildings"}
+SHORT = {"osm": "OpenStreetMap", "microsoft": "Microsoft", "google": "Google", "overture": "Overture"}
+ID_PREFIX = {"osm": "OSM-", "microsoft": "MS-", "google": "GG-", "overture": "OV-"}
 
 Downloader = Callable[..., None]    # (url, destination file, on_progress(received, total), max_bytes=None)
 
@@ -88,7 +90,7 @@ class _Filter:
             return None
         polys = [[simplify_ring(r, self.tol) for r in p] for p in b.polygons] if self.tol else b.polygons
         perim = sum(ring_perimeter_m(p[0]) for p in polys)
-        prefix = {"osm": "OSM-", "microsoft": "MS-", "google": "GG-"}.get(b.source, b.source + "-")
+        prefix = ID_PREFIX.get(b.source, b.source + "-")
         return Building(id=prefix + b.id, source=b.source, polygons=polys, type_ar=b.type_ar, area_m2=area,
                         perimeter_m=perim, centroid=(cx, cy), levels=b.levels, height_m=b.height_m, confidence=b.conf,
                         tags=b.tags if self.cfg.get("f_tags") else {})
@@ -396,12 +398,61 @@ def _extract_google(ctx: _Ctx, download: Downloader, progress: Callable[[float],
     return kept
 
 
+# =============================================================================== Overture
+OVERTURE_LOG_EVERY = 50000     # a log line per this many rows read
+OVERTURE_PROGRESS_SCALE = 60000   # the total is unknown until the read ends, so progress follows n / (n + scale)
+
+
+def _extract_overture(ctx: _Ctx, reader, progress: Callable[[float], None]) -> List[Building]:
+    """Reads the Overture buildings of the area through `reader` (qgis_bridge/overture.py): one filtered read of the whole dataset."""
+    f, kept, seen = ctx.filter, [], 0
+    ctx.log("info", tr("Overture: الاتصال بالبيانات المفتوحة. قد تستغرق القراءة الأولى بضع دقائق لأن الخادم يبحث عن منطقتك بين ملفات العالم كله."))
+    waiting = _Waiting(ctx, tr("Overture: ما زلنا ننتظر ردّ الخادم"))
+    waiting.__enter__()
+    rows = reader.read(ctx.req.aoi.bbox, ctx.log, ctx.cancelled)
+    try:
+        for row in rows:
+            waiting.stop.set()                                   # rows are flowing: the data speaks for itself now
+            seen += 1
+            if seen % 500 == 0:
+                ctx.check()
+            rb = overture.to_raw(row)
+            if rb is None:
+                continue
+            b = f(rb)
+            if b is not None:
+                kept.append(b)
+                if len(kept) > overture.MAX_BUILDINGS:
+                    raise ExtractionError(tr("في هذه المنطقة أكثر من %s مبنى في Overture، وهذا فوق ما يتحمّله البلجن (%s). صغّر المنطقة.") % (
+                        format(overture.MAX_BUILDINGS, ","), format(overture.MAX_BUILDINGS, ",")))
+            if seen % 2000 == 0:
+                frac = seen / (seen + OVERTURE_PROGRESS_SCALE)
+                progress(frac)
+                ctx.source("overture", "running", frac, len(kept))
+            if seen % OVERTURE_LOG_EVERY == 0:
+                ctx.log("info", tr("Overture: قُرئ %s مبنى حتى الآن، وصل عدد المقبول منها إلى %s.") % (format(seen, ","), format(len(kept), ",")))
+    except overture.Unavailable as exc:
+        raise ExtractionError(str(exc))
+    except overture.ReadError as exc:
+        raise ExtractionError(tr("تعذّرت قراءة بيانات Overture (%s). تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS.") % str(exc)[:120])
+    finally:
+        waiting.stop.set()
+        close = getattr(rows, "close", None)
+        if close:
+            close()                                              # puts the GDAL options back even when the loop ended early
+    ctx.check()
+    if not seen:
+        ctx.log("warning", tr("Overture: لا توجد مبانٍ في بيانات Overture لهذه المنطقة."))
+    progress(1.0)
+    return kept
+
+
 # =============================================================================== the job
 def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[[tuple], None],
                    cancelled: Callable[[], bool] = lambda: False,
                    save: Optional[Callable[[ResultSet, Callable[[float], None]], str]] = None,
                    sleep: Callable[[float], None] = time.sleep, download: Optional[Downloader] = None,
-                   overlap_area: merge.Overlap = merge.clip_area) -> ResultSet:
+                   overlap_area: merge.Overlap = merge.clip_area, overture_reader=None) -> ResultSet:
     aoi, cfg = req.aoi, req.settings
     ctx = _Ctx(req, emit, cancelled, sleep)
     log, check = ctx.log, ctx.check
@@ -418,6 +469,8 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
         raise ExtractionError(tr("فعّل مصدراً واحداً على الأقل من صفحة «مصادر بيانات المباني»."))
     if "osm" in sources and fetcher is None or ("microsoft" in sources or "google" in sources) and download is None:
         raise ExtractionError(tr("خدمة الشبكة غير متاحة في هذه البيئة."))
+    if "overture" in sources and overture_reader is None:
+        raise ExtractionError(tr("قراءة بيانات Overture غير متاحة في هذه البيئة."))
     step(STEP_VALIDATE, "done")
     log("success", tr("تم التحقق من حدود المنطقة: مساحتها نحو %.1f كم².") % aoi.area_km2)
     check()
@@ -444,7 +497,9 @@ def run_extraction(req: Request, fetcher: Optional[osm.Fetcher], emit: Callable[
         ctx.source(kind, "running", 0.0)
         try:
             by_source[kind] = (_extract_osm(ctx, fetcher, tiles, share) if kind == "osm" else
-                               _extract_microsoft(ctx, download, share) if kind == "microsoft" else _extract_google(ctx, download, share))
+                               _extract_microsoft(ctx, download, share) if kind == "microsoft" else
+                               _extract_google(ctx, download, share) if kind == "google" else
+                               _extract_overture(ctx, overture_reader, share))
         except (ExtractionError, osm.FetchError) as exc:
             if len(sources) == 1:
                 raise

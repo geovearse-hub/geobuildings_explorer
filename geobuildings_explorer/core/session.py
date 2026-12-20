@@ -10,6 +10,7 @@ from .job import JobState
 from .stats import compute_stats, sample_stats
 from .i18n import tr
 
+SOURCE_NAMES = {"osm": "OpenStreetMap", "microsoft": "Microsoft", "google": "Google", "overture": "Overture"}
 DEFAULT_SETTINGS = {
     "min_area": 15, "max_area": 10000, "min_conf": 0.70, "overlap": 50, "tolerance": 0.5,
     "simplify": True, "regularize": True, "use_cache": True, "add_to_map": True,
@@ -30,13 +31,13 @@ class Session(QObject):
     def __init__(self, parent=None, sample: bool = True):
         super().__init__(parent)
         self.sample = sample                 # True: stage-1 preview with demo numbers; False: real work inside QGIS
-        self.history = []                    # finished jobs of this session: (title, HH:MM, buildings, status)
+        self.history = []                    # finished jobs of this session: (title, HH:MM, buildings, status, source kinds)
         self.exports = []                    # exports of this session: (name, buildings, format, HH:MM, icon)
         self._cache = (None, None, None)
         self.area_index = 0
         self.area_method = "polygon"
         self.custom_area = None
-        self.enabled = {s.kind: (sample or s.kind == "osm") for s in data.SOURCES}   # real mode: Microsoft is opt-in (large downloads)
+        self.enabled = {s.kind: ((sample and s.in_sample) or s.kind == "osm") for s in data.SOURCES}   # real mode: the other sources are opt-in (large downloads)
         self.settings = dict(DEFAULT_SETTINGS)
         self.job = JobState.sample_job() if sample else JobState()
         self.real_run = False
@@ -115,17 +116,19 @@ class Session(QObject):
         return self._cache[2]
 
     def finish_job(self, job):
-        self.history.insert(0, (job.area_name or self.area.name, time.strftime("%H:%M"), job.unique_count, job.status))
+        self.history.insert(0, (job.area_name or self.area.name, time.strftime("%H:%M"), job.unique_count, job.status, tuple(job.sources)))
         del self.history[8:]
         self.changed.emit("job")
 
     def history_rows(self):
         """Finished jobs as (title, subtitle, count, status, done) in the current language."""
         rows = []
-        for title, clock, n, status in self.history:
+        for title, clock, n, status, kinds in self.history:
             count = {"done": tr("%s مبنى") % format(n, ","), "stopped": tr("أُوقفت يدوياً"), "failed": tr("فشلت")}.get(status, "")
             text = {"done": tr("مكتملة"), "stopped": tr("متوقفة"), "failed": tr("فشلت")}.get(status, "")
-            rows.append((title, tr("%s، %s") % (tr("مصدر OpenStreetMap"), clock), count, text, status == "done"))
+            names = [SOURCE_NAMES.get(k, k) for k in kinds]
+            used = tr("مصدر %s") % names[0] if len(names) == 1 else " + ".join(names)
+            rows.append((title, tr("%s، %s") % (used, clock) if used else clock, count, text, status == "done"))
         return rows
 
     def add_export(self, name, total, format_name, icon_name):

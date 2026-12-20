@@ -4,7 +4,7 @@ Texts are read as attributes (``terms.JOB_DONE``) and translated when read, so a
 """
 from .i18n import tr
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 APP_NAME = "GeoBuildings Explorer"
 DEVELOPER_NAME = "Khaled El Serafy"
 DEVELOPER_URL = "https://www.linkedin.com/in/khaled-elserafy-4317b22a4/"
@@ -42,7 +42,7 @@ _TEXTS = {
     'NO_RESULTS': "لا توجد نتائج بعد. ابدأ الاستخراج أولاً.",
     'EXPORT_DONE': "تم التصدير: %s",
     'CONNECTED': "متصل بـ QGIS",
-    'CONNECTED_HINT': "الاستخراج الفعلي متاح من المصادر الثلاثة: OpenStreetMap وMicrosoft وGoogle.",
+    'CONNECTED_HINT': "الاستخراج الفعلي متاح من أربعة مصادر: OpenStreetMap وMicrosoft وGoogle وOverture.",
     'EXPORT_NEEDS_QGIS': "وضع المعاينة: التصدير يعمل داخل QGIS فقط.",
     'PATH_REQUIRED': "اكتب مسار ملف الإخراج أو اختره بزر «استعراض».",
 }

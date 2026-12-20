@@ -60,7 +60,7 @@ win.resize(1400, 900); win.show(); pump(300)
 
 check("real mode: host available, not sample", host.available and not s.sample)
 check("idle job at start", s.job.status == "idle" and not s.job.sample)
-check("only OSM enabled", s.enabled == {"microsoft": False, "google": False, "osm": True}, s.enabled)
+check("only OSM enabled", s.enabled == {"microsoft": False, "google": False, "osm": True, "overture": False}, s.enabled)
 check("start enabled / stop disabled", win.btn_start.isEnabled() and not win.btn_stop.isEnabled())
 win.pages["dashboard"].grab().save(os.path.join(OUT, "r_dashboard_idle.png"))
 win.go("statistics"); pump(100)
@@ -300,7 +300,7 @@ srv.routes.update({url[len(srv.base):]: body for url, body in g_routes.items()})
 srv.delay = 0
 osm.OVERPASS_ENDPOINTS[:] = [srv.url]
 s.set_source("osm", False); s.set_source("microsoft", False); s.set_source("google", True); pump(100)
-check("only Google enabled", s.enabled == {"microsoft": False, "google": True, "osm": False}, s.enabled)
+check("only Google enabled", s.enabled == {"microsoft": False, "google": True, "osm": False, "overture": False}, s.enabled)
 check("settings: confidence enabled with Google only", sp._gated[0].isEnabled())
 check("settings: merge disabled with one source", not sp._gated[1].isEnabled() and not sp._gated[2].isEnabled())
 check("sources page: Google card is available", win.pages["sources"].cards["google"].available and win.pages["sources"].cards["google"].switch.isEnabled())

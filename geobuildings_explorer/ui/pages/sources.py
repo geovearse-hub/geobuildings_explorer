@@ -1,5 +1,5 @@
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QFrame
+from qgis.PyQt.QtWidgets import QFrame, QGridLayout
 
 from ...core import data
 from ...core.data import fmt_int
@@ -46,7 +46,7 @@ class SourceCard(QFrame):
         lay.addWidget(divider())
 
         for caption, value, ltr in ((tr("الترخيص"), info.license, False), (tr("التغطية"), info.coverage, False),
-                                    (tr("الصيغة"), info.file_format, False), (tr("عدد المباني"), fmt_int(info.count) if sample else (tr("يُحدَّد بعد الاستخراج") if self.available else tr("غير متاح بعد")), sample)):
+                                    (tr("الصيغة"), info.file_format, False), (tr("عدد المباني"), (fmt_int(info.count) if info.count else "—") if sample else (tr("يُحدَّد بعد الاستخراج") if self.available else tr("غير متاح بعد")), sample)):
             r = hbox(spacing=10)
             r.addWidget(label(caption, "small"))
             r.addStretch(1)
@@ -83,13 +83,17 @@ class SourceCard(QFrame):
 
 class SourcesPage(Page):
     def build(self):
-        row = hbox(spacing=16)
+        grid = QGridLayout()                      # two cards per row: four narrow columns would squeeze the descriptions
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(16)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         self.cards = {}
-        for info in data.SOURCES:
+        for n, info in enumerate(data.SOURCES):
             card = SourceCard(info, lambda on, k=info.kind: self.session.set_source(k, on), self.session.sample)
-            row.addWidget(card, 1)
+            grid.addWidget(card, n // 2, n % 2)
             self.cards[info.kind] = card
-        self.root.addLayout(row)
+        self.root.addLayout(grid)
 
         summary = Card()
         sl = hbox((20, 14, 20, 14), 18)

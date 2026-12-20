@@ -701,6 +701,168 @@ _fc = _ms.FileCache("/x", 7, "ms")
 check("cache names: stable, distinct, hex", _fc.path_for("http://a/1") == _fc.path_for("http://a/1") != _fc.path_for("http://a/2")
       and len(os.path.basename(_fc.path_for("http://a/1"))) == len("ms_") + 20)
 
+# ---- Overture Maps buildings (pure part: release choice, WKB, attributes, and the pipeline with a fake reader)
+import struct  # noqa: E402
+from geobuildings_explorer.core import overture, merge, data as _data  # noqa: E402
+
+
+def _wkb_poly(rings, order="<", kind=3, dims=2):
+    b = struct.pack(order + "BI", 1 if order == "<" else 0, kind) + struct.pack(order + "I", len(rings))
+    for r in rings:
+        b += struct.pack(order + "I", len(r)) + b"".join(struct.pack(order + "%dd" % dims, *p) for p in r)
+    return b
+
+
+def _ov_square(x, y, d=0.0002):
+    return [(x, y), (x + d, y), (x + d, y + d), (x, y + d), (x, y)]
+
+
+check("overture wkb: polygon with a hole, rings opened", overture.parse_wkb(_wkb_poly([[(0, 0), (4, 0), (4, 4), (0, 4), (0, 0)], [(1, 1), (2, 1), (2, 2), (1, 2), (1, 1)]]))
+      == [[[(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], [(1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)]]])
+_mp = struct.pack(">BII", 0, 1006, 2) + _wkb_poly([[(0, 0, 5), (1, 0, 5), (1, 1, 5), (0, 0, 5)]], ">", 1003, 3) + _wkb_poly([[(5, 5, 0), (6, 5, 0), (6, 6, 0), (5, 5, 0)]], ">", 1003, 3)
+check("overture wkb: big-endian ISO Z multipolygon, z dropped", overture.parse_wkb(_mp) == [[[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]], [[(5.0, 5.0), (6.0, 5.0), (6.0, 6.0)]]])
+check("overture wkb: a point, garbage, None and a truncated polygon give nothing",
+      overture.parse_wkb(struct.pack("<BIdd", 1, 1, 1.0, 2.0)) == [] and overture.parse_wkb(b"garbage") == [] and overture.parse_wkb(None) == []
+      and overture.parse_wkb(_wkb_poly([[(0, 0), (1, 0), (1, 1), (0, 0)]])[:20]) == [])
+check("overture release: the newest folder wins, betas and files are ignored",
+      overture.newest_release(["2026-11-19.0/", "2026-12-16.0/", "2026-12-16.1/", "2027-01-01-beta.0/", "index.html"]) == "2026-12-16.1"
+      and overture.newest_release(["2026-02-01.0", "2026-10-01.0", "2025-12-31.3"]) == "2026-10-01.0" and overture.newest_release([]) is None and overture.newest_release(None) is None)
+check("overture dataset path", overture.dataset_path("2026-12-16.0") == "PARQUET:/vsis3/overturemaps-us-west-2/release/2026-12-16.0/theme=buildings/type=building/")
+check("overture types: class first, then subtype, else unclassified",
+      [overture.building_tag(c, t) for c, t in (("mosque", None), ("dwelling_house", None), ("garage", "outbuilding"), (None, "education"), ("weird", "civic"), (None, None), ("retail", None))]
+      == ["religious", "residential", "yes", "school", "government", "yes", "commercial"])
+check("overture confidence from sources", overture.confidence_from('[{"confidence":null},{"confidence":0.8}]') == 0.8 and overture.confidence_from(None) is None
+      and overture.confidence_from("not json") is None and overture.confidence_from('[{"confidence":1.7}]') is None and overture.confidence_from('[{"dataset":"OSM"}]') is None)
+_row = {"id": "08b-1", "wkb": _wkb_poly([_ov_square(31.0, 30.0)]), "class": "mosque", "subtype": "religious", "height": 12.5, "num_floors": 3,
+        "sources": '[{"dataset":"x","confidence":0.9}]', "underground": False}
+_rb = overture.to_raw(_row)
+check("overture row -> RawBuilding", _rb.id == "08b-1" and _rb.source == "overture" and _rb.type_ar == "ديني" and _rb.height_m == 12.5 and _rb.levels == 3 and _rb.conf == 0.9
+      and len(_rb.polygons) == 1)
+check("overture rows that are not footprints are skipped",
+      overture.to_raw(dict(_row, underground=True)) is None and overture.to_raw(dict(_row, wkb=b"")) is None and overture.to_raw(dict(_row, id=None)) is None
+      and overture.to_raw(dict(_row, height=-3, num_floors=0)).height_m is None and overture.to_raw(dict(_row, height=float("nan"))).height_m is None
+      and overture.to_raw(dict(_row, num_floors=0)).levels is None)
+check("overture rows: a generator of RawBuilding", [r.id for r in overture.raw_buildings([_row, dict(_row, underground=True), dict(_row, id="b")])] == ["08b-1", "b"])
+
+
+class FakeOverture:
+    """Stands in for qgis_bridge.overture.OvertureReader: yields prepared rows, records how it was called and whether it was closed."""
+
+    def __init__(self, rows, error=None, after=0):
+        self.rows, self.error, self.after, self.calls, self.closed = rows, error, after, [], False
+
+    def read(self, bbox, log, cancelled):
+        self.calls.append(bbox)
+        log("info", "Overture: reading release 2026-12-16.0.")
+        try:
+            for n, row in enumerate(self.rows):
+                if self.error and n >= self.after:
+                    raise self.error
+                if cancelled():
+                    return
+                yield row
+            if self.error and self.after >= len(self.rows):
+                raise self.error
+        finally:
+            self.closed = True
+
+
+def _ov_rows(n, x0=31.01, y0=30.44, extra=None):
+    rows = []
+    for i in range(n):
+        rows.append({"id": "g%03d" % i, "wkb": _wkb_poly([_ov_square(x0 + (i % 20) * 0.0007, y0 + (i // 20) * 0.0007)]), "class": "residential" if i % 2 else None,
+                     "subtype": None, "height": 6.0 if i % 3 == 0 else None, "num_floors": 2 if i % 4 == 0 else None,
+                     "sources": '[{"confidence":0.9}]' if i % 5 == 0 else None, "underground": i == 7})
+    return rows + (extra or [])
+
+
+_ov_aoi = Aoi.from_bbox(31.00, 30.43, 31.08, 30.50, "preset", "اختبار")
+_ov_cfg = {"min_area": 15, "max_area": 10000, "simplify": True, "tolerance": 0.5, "use_cache": False, "min_conf": 0}
+_ov_outside = {"id": "far", "wkb": _wkb_poly([_ov_square(40.0, 20.0)]), "class": None, "subtype": None, "height": None, "num_floors": None, "sources": None, "underground": False}
+_ov_tiny = {"id": "tiny", "wkb": _wkb_poly([_ov_square(31.02, 30.46, 0.000005)]), "class": None, "subtype": None, "height": None, "num_floors": None, "sources": None, "underground": False}
+_fake = FakeOverture(_ov_rows(60, extra=[_ov_outside, _ov_tiny]))
+_ev = []
+_r = extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["overture"], "اختبار", tempfile.mkdtemp()), None, _ev.append, overture_reader=_fake)
+check("overture pipeline: the area's buildings, ids prefixed, the underground one skipped", _r.total == 59 and all(b.id.startswith("OV-g") for b in _r.buildings)
+      and {b.source for b in _r.buildings} == {"overture"}, (_r.total, _r.outside, _r.too_small))
+check("overture pipeline: outside and tiny footprints counted, not kept", _r.outside == 1 and _r.too_small == 1 and _r.raw_count == 61, (_r.raw_count, _r.outside, _r.too_small))
+check("overture pipeline: heights, floors and types", any(b.height_m == 6.0 for b in _r.buildings) and any(b.levels == 2 for b in _r.buildings)
+      and {"سكني", "غير مصنّف"} <= {b.type_ar for b in _r.buildings})
+check("overture pipeline: the reader got the area's bbox and was closed", _fake.calls == [_ov_aoi.bbox] and _fake.closed, _fake.calls)
+_j = JobState("x")
+_j.status = "running"
+for _e in _ev:
+    _j.apply(_e)
+check("overture pipeline: job state shows the Overture row done with its count", list(_j.sources) == ["overture"] and _j.sources["overture"].state == "done"
+      and _j.sources["overture"].total == _r.total and _j.sources["overture"].english == "Overture Maps Buildings", list(_j.sources))
+check("overture pipeline: log has the release line and the finished line", any("2026-12-16.0" in e[2] for e in _ev if e[0] == "log")
+      and any(e[2].startswith("Overture: اكتمل استخراج") for e in _ev if e[0] == "log"))
+check("overture pipeline: all steps done", all(s.state == "done" for s in _j.steps), [s.state for s in _j.steps])
+_strict = extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg, min_conf=0.95), ["overture"], "x", tempfile.mkdtemp()), None, lambda e: None, overture_reader=FakeOverture(_ov_rows(60)))
+check("overture pipeline: the confidence limit drops the scored footprints below it and keeps the unscored ones", _strict.total == 59 - 12, _strict.total)
+_weak = extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg, min_conf=0.95), ["overture"], "x", tempfile.mkdtemp()), None, lambda e: None,
+                               overture_reader=FakeOverture([dict(r, sources='[{"confidence":0.6}]') for r in _ov_rows(10)]))
+check("overture pipeline: every footprint below the limit is dropped", _weak.total == 0 and not _weak.buildings, _weak.total)
+
+# cancellation reaches the reader and closes it
+_c = FakeOverture(_ov_rows(60))
+_seen = []
+try:
+    extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["overture"], "x", tempfile.mkdtemp()), None, lambda e: _seen.append(e),
+                           cancelled=lambda: any(e[0] == "log" and "release" in e[2] for e in _seen), overture_reader=_c)
+    check("overture pipeline: cancel", False)
+except osm.Cancelled:
+    check("overture pipeline: cancel raises Cancelled and the reader is closed", _c.closed)
+
+# nothing there
+_empty_ev = []
+_empty = extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["overture"], "x", tempfile.mkdtemp()), None, _empty_ev.append, overture_reader=FakeOverture([]))
+check("overture pipeline: an empty area is a warning, not an error", _empty.total == 0 and any(e[1] == "warning" and "لا توجد مبانٍ" in e[2] for e in _empty_ev if e[0] == "log"))
+
+# the reader cannot work here
+for _err, _label, _word in ((overture.Unavailable("لا مشغّل Parquet هنا"), "unavailable", "لا مشغّل Parquet هنا"), (overture.ReadError("HTTP 500 from S3"), "read error", "HTTP 500 from S3")):
+    try:
+        extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["overture"], "x", tempfile.mkdtemp()), None, lambda e: None, overture_reader=FakeOverture(_ov_rows(30), error=_err, after=5))
+        check("overture pipeline: %s stops a single-source job" % _label, False)
+    except extract.ExtractionError as exc:
+        check("overture pipeline: %s stops a single-source job with the reason" % _label, _word in str(exc), str(exc))
+try:
+    extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["overture"], "x", tempfile.mkdtemp()), None, lambda e: None)
+    check("overture pipeline: no reader is an error", False)
+except extract.ExtractionError as exc:
+    check("overture pipeline: no reader is a clear error", "Overture" in str(exc))
+_old_max = overture.MAX_BUILDINGS
+overture.MAX_BUILDINGS = 10
+try:
+    extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["overture"], "x", tempfile.mkdtemp()), None, lambda e: None, overture_reader=FakeOverture(_ov_rows(40)))
+    check("overture pipeline: too many buildings is refused", False)
+except extract.ExtractionError as exc:
+    check("overture pipeline: too many buildings is refused with both numbers", "10" in str(exc) and "أكثر من" in str(exc), str(exc))
+overture.MAX_BUILDINGS = _old_max
+
+# with two sources the job survives Overture failing, and says so
+_two_ev = []
+_two = extract.run_extraction(extract.Request(_ov_aoi, dict(_ov_cfg), ["osm", "overture"], "x", tempfile.mkdtemp()), fake_overpass, _two_ev.append,
+                              overture_reader=FakeOverture([], error=overture.Unavailable("no parquet"), after=0), sleep=lambda s: None)
+check("overture pipeline: osm + failing Overture keeps the OSM buildings", _two.total > 500 and _two.failed_sources == ("overture",) and any("no parquet" in e[2] for e in _two_ev if e[0] == "log"),
+      (_two.total, _two.failed_sources))
+
+# merging with OpenStreetMap: OSM wins, Overture's copy goes, the height is inherited
+_dup = Aoi.from_bbox(31.00, 30.43, 31.02, 30.45, "preset", "x")
+_osm_doc = json.dumps({"elements": [{"type": "way", "id": 1, "tags": {"building": "house"}, "geometry": sq(31.005, 30.435, 0.0002)}]}).encode()
+_ov_dup = [{"id": "dupe", "wkb": _wkb_poly([_ov_square(31.005, 30.435, 0.0002)]), "class": None, "subtype": None, "height": 9.0, "num_floors": None, "sources": None, "underground": False},
+           {"id": "unique", "wkb": _wkb_poly([_ov_square(31.012, 30.442, 0.0002)]), "class": None, "subtype": None, "height": None, "num_floors": None, "sources": None, "underground": False}]
+_mr = extract.run_extraction(extract.Request(_dup, dict(_ov_cfg, merge_index=0), ["osm", "overture"], "x", tempfile.mkdtemp()), lambda u, b: _osm_doc, lambda e: None,
+                             overture_reader=FakeOverture(_ov_dup), sleep=lambda s: None)
+_by = {b.id: b for b in _mr.buildings}
+check("overture merge: the duplicate of an OSM building is dropped, the unique one stays", set(_by) == {"OSM-w1", "OV-unique"} and _mr.duplicates >= 1, set(_by))
+check("overture merge: the OSM building inherits Overture's height", _by["OSM-w1"].height_m == 9.0, _by["OSM-w1"].height_m)
+check("overture merge: priority lists hold every source", all(set(v) == {"osm", "microsoft", "google", "overture"} for v in merge.PRIORITY.values() if v))
+check("overture: source tables know it", "overture" in extract.IMPLEMENTED and "overture" in _data.AVAILABLE_SOURCES and any(x.kind == "overture" for x in _data.SOURCES)
+      and extract.NAMES["overture"] == "Overture Maps Buildings" and extract.ID_PREFIX["overture"] == "OV-")
+check("overture: it is not part of the demo numbers", [x.kind for x in _data.SOURCES if x.in_sample] == ["microsoft", "google", "osm"]
+      and sum(x.count for x in _data.SOURCES if x.in_sample) == _data.RAW_BUILDINGS)
+
 # ---- interface languages: the English catalogue covers every Arabic text of the code
 import ast, re  # noqa: E402
 from geobuildings_explorer.core import data as _data, i18n, terms as _terms  # noqa: E402

@@ -29,6 +29,7 @@ class QgisHost(Host):
         self._controller = None
         self.fetcher = None      # tests inject fakes; None means the QGIS network stack
         self.downloader = None
+        self.overture_reader = None      # tests inject a reader on a local fake bucket; None means the real, public Overture data
 
     # ------------------------------------------------------------------ drawing
     def start_pick(self, mode, on_done, on_cancel):
@@ -139,7 +140,7 @@ class QgisHost(Host):
         if self.extracting:
             return False
         self._controller = ExtractionController(self.iface, request, job, on_update, on_finished, fetcher=self.fetcher,
-                                               downloader=self.downloader)
+                                               downloader=self.downloader, overture_reader=self.overture_reader)
         self._controller.start()
         return True
 

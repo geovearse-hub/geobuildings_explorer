@@ -27,7 +27,7 @@ class PreviewPage(Page):
         self.map = FootprintMap(seed=7)
         self.map.setMinimumHeight(400)
         self.src_checks = {}
-        for kind in ("microsoft", "google", "osm"):
+        for kind in ("microsoft", "google", "osm", "overture"):
             cb = CheckBox(SHORT_NAME[kind], True)
             cb.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             cb.toggled.connect(lambda on, k=kind: self.map.set_options(**{k: on}))
@@ -54,6 +54,7 @@ class PreviewPage(Page):
         t.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         t.horizontalHeader().setHighlightSections(False)
+        t.horizontalHeader().setMinimumSectionSize(48)
         t.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         t.horizontalHeader().setSectionResizeMode(len(COLUMNS) - 1, QHeaderView.ResizeMode.ResizeToContents)   # the centre never gets elided
         t.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -70,7 +71,8 @@ class PreviewPage(Page):
         t.setRowCount(len(rows))
         for r, (rid, kind, area, conf, typ, floors, centre) in enumerate(rows):
             t.setRowHeight(r, ROW_H)
-            values = (rid, SHORT_NAME.get(kind, kind), "%.1f" % area, conf, tr(typ), floors, centre)
+            shown = rid if len(rid) <= 24 else rid[:12] + "\u2026" + rid[-6:]       # an Overture id is a 36-character UUID
+            values = (shown, SHORT_NAME.get(kind, kind), "%.1f" % area, conf, tr(typ), floors, centre)
             for c, text in enumerate(values):
                 if c in (0, 1, 2, 3, 6):  # Latin text and numbers: keep their own left-to-right order
                     text = "\u202a" + text + "\u202c"
@@ -80,6 +82,8 @@ class PreviewPage(Page):
                     item.setForeground(QColor(SOURCE_COLOR.get(kind, C.TEXT)))
                 if c == 4 and typ == "غير مصنّف":
                     item.setForeground(QColor(C.MUTE))
+                if c == 0 and shown != rid:
+                    item.setToolTip(rid)
                 t.setItem(r, c, item)
         t.setFixedHeight(40 + ROW_H * len(rows) + 4 if rows else 0)
         t.setVisible(bool(rows))

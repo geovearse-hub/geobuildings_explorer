@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+- New source: **Overture Maps Buildings**. It merges OpenStreetMap, Esri Community Maps and machine-learning footprints (Microsoft, Google and others) into one de-duplicated layer, with building height and floor count where known and a stable ID per building. Only the area you choose is read, straight from the public GeoParquet files of the newest release (found automatically), through the GDAL that ships with QGIS. It needs GDAL 3.10 or newer built with the Parquet driver; when this QGIS cannot do that, the source says so in plain words and the other sources keep working.
+- The merge keeps the OpenStreetMap polygon first, then Overture, then Microsoft and Google; a kept building inherits a missing height or confidence from the duplicate that is dropped. The confidence limit applies to the Overture footprints that carry a confidence score.
+- The QGIS proxy settings are passed to GDAL for the Overture read.
+- Source cards are shown two per row. The recent-jobs list on the dashboard names the sources the job really used (it always said OpenStreetMap before). Long IDs are shortened in the preview table.
+
 ## 0.6.0
 - English interface next to the Arabic one. The language follows QGIS by default (Arabic when QGIS runs in Arabic, English otherwise) and is flipped with one button in the window header; it applies immediately and keeps the current area, settings and results. The layout mirrors with the language, and the `type` attribute of exported buildings follows it.
 - Fixed the ambiguous variable name reported by the repository's informational Flake8 check.

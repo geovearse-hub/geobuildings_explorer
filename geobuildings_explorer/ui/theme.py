@@ -29,6 +29,7 @@ class C:
     MICROSOFT = "#5BA8FF"
     GOOGLE = "#F5B547"
     OSM = "#86D06B"
+    OVERTURE = "#B58CFF"
     SUCCESS = "#3DDC97"
     WARNING = "#F5B547"
     DANGER = "#FF6B7A"
@@ -38,7 +39,7 @@ class C:
     CANAL_EDGE = "#1B5586"
 
 
-SOURCE_COLOR = {"microsoft": C.MICROSOFT, "google": C.GOOGLE, "osm": C.OSM}
+SOURCE_COLOR = {"microsoft": C.MICROSOFT, "google": C.GOOGLE, "osm": C.OSM, "overture": C.OVERTURE}
 TONE_COLOR = {
     "teal": C.TEAL, "success": C.SUCCESS, "warning": C.WARNING, "danger": C.DANGER,
     "info": C.MICROSOFT, "mute": C.MUTE,

@@ -2,13 +2,14 @@
 
 A QGIS plugin for collecting building footprints, with an **English** and an **Arabic** (right-to-left) interface.
 
-Pick an area on the map, extract the buildings from up to three open sources, merge them, and save or export the result.
+Pick an area on the map, extract the buildings from up to four open sources, merge them, and save or export the result.
 
 ## What it does
 
 - **Area selection:** draw a polygon or rectangle, use the current map extent, a polygon layer, ready-made areas, or type coordinates.
 - **Sources** (each can be switched on or off):
   - OpenStreetMap, through the Overpass API (several public servers, automatic fail-over).
+  - Overture Maps Buildings (merged OpenStreetMap, Esri and machine-learning footprints, with height and floor count where known), read from the public GeoParquet files.
   - Microsoft Global ML Building Footprints.
   - Google Open Buildings v3.
 - **Merge and de-duplication** between sources, with a choice of which source wins.
@@ -23,6 +24,7 @@ If one source fails, the others still finish and you get a partial result with a
 - QGIS 3.28 or newer (Qt5 or Qt6 builds).
 - An internet connection. Downloads use the QGIS network settings, so the QGIS proxy configuration applies.
 - No extra Python packages.
+- For the Overture source only: the GDAL of your QGIS must be 3.10 or newer and built with the Parquet driver. If it is not, the Overture card tells you so and the other sources work as usual.
 
 ## Install
 
@@ -38,15 +40,17 @@ The plugin contacts only the services below, and only while you extract data or 
 | Purpose | Service |
 | --- | --- |
 | OpenStreetMap buildings | Public Overpass API servers |
+| Overture buildings | The public Overture Maps bucket on Amazon S3 (`overturemaps-us-west-2`, anonymous read-only), reached by GDAL; the QGIS proxy setting is passed to it |
 | Microsoft footprints | The public Microsoft building-footprints dataset files |
 | Google footprints | The public Google Open Buildings v3 dataset files |
 | Map background | Esri World Imagery tiles (attribution is shown on the map) |
 
-Downloaded dataset files are cached in the `geobuildings_cache` folder of your QGIS profile (7 days; 30 days for Google). Nothing is uploaded and no usage data is collected.
+Overture data is not cached: only the area you choose is read, each time. Downloaded Microsoft and Google dataset files are cached in the `geobuildings_cache` folder of your QGIS profile (7 days; 30 days for Google). Nothing is uploaded and no usage data is collected.
 
 ## Data licenses
 
 - OpenStreetMap: ODbL, (c) OpenStreetMap contributors.
+- Overture Maps buildings: ODbL, (c) Overture Maps Foundation and the contributors of its sources (OpenStreetMap, Esri Community Maps, Microsoft, Google and others, see the `sources` of each building).
 - Microsoft Global ML Building Footprints: CDLA Permissive 2.0 (AI-derived, see the confidence field).
 - Google Open Buildings v3: CC BY-4.0 and ODbL (AI-derived, see the confidence field).
 - Esri World Imagery is used for display only; check Esri's terms of use before wider use.
@@ -65,7 +69,7 @@ scripts/package.py       validates the plugin and builds the upload zip
 - The other `tests/qgis_*.py` scripts need the QGIS Python environment (for example the OSGeo4W shell on Windows).
 - `python scripts/package.py` checks the plugin against the QGIS repository rules and writes `dist/geobuildings_explorer.zip`.
 
-Layout: `core/` holds the pure logic (areas, OSM/Microsoft/Google sources, merge, statistics), `qgis_bridge/` is the only code that talks to the QGIS API, and `ui/` holds the Qt interface.
+Layout: `core/` holds the pure logic (areas, OSM/Overture/Microsoft/Google sources, merge, statistics), `qgis_bridge/` is the only code that talks to the QGIS API, and `ui/` holds the Qt interface.
 
 ## License
 

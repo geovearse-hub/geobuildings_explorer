@@ -11,7 +11,7 @@ from ..widgets import BarProgress, chip, clear_layout, hbox, label, leading_alig
 from ...core.i18n import tr
 
 SOURCE_BY_KIND = {s.kind: s for s in SOURCES}
-SHORT_NAME = {"microsoft": "Microsoft", "google": "Google", "osm": "OpenStreetMap"}
+SHORT_NAME = {"microsoft": "Microsoft", "google": "Google", "osm": "OpenStreetMap", "overture": "Overture"}
 
 
 class Dot(QWidget):

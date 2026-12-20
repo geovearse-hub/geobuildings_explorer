@@ -60,7 +60,8 @@ class StatisticsPage(Page):
             if rest:
                 colors[-1] = OTHER_COLOR
             segs = [(tr(n), v, c) for (n, v), c in zip(items, colors)]
-            title, sub, center, caption = tr("التوزيع حسب نوع المبنى"), tr("كما هو موسوم في OpenStreetMap"), fmt_int(st.total), tr("مبنى")
+            only = st.by_source[0][0] if len(st.by_source) == 1 else ""
+            title, sub, center, caption = tr("التوزيع حسب نوع المبنى"), tr("كما هو مصنّف في Overture") if only == "overture" else tr("كما هو موسوم في OpenStreetMap"), fmt_int(st.total), tr("مبنى")
             legend_rows = [(c, tr(n), v, False) for (n, v), c in zip(items, colors)]
         donut_card = SectionCard(title, "layers", sub, C.MICROSOFT)
         body = hbox(spacing=18)

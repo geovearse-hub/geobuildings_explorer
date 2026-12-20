@@ -31,7 +31,7 @@ class SettingsPage(Page):
         limits.body.addWidget(divider())
         limits.body.addWidget(self._slider("max_area", tr("الحد الأقصى للمساحة"), tr("تُستبعد المضلعات الأكبر منها لأنها غالباً ليست مباني مفردة."), 500, 50000, 500, lambda v: tr("{:,} م²").format(v)))
         limits.body.addWidget(divider())
-        conf = self._slider("min_conf", tr("الحد الأدنى للثقة"), tr("ينطبق على مباني الذكاء الاصطناعي (Microsoft وGoogle)؛ القيم الأعلى تعني نتائج أدق وعدداً أقل."), 0.0, 1.0, 0.05, lambda v: "%.2f" % v)
+        conf = self._slider("min_conf", tr("الحد الأدنى للثقة"), tr("ينطبق على مباني الذكاء الاصطناعي (Microsoft وGoogle وما يحمل منها درجة ثقة في Overture)؛ القيم الأعلى تعني نتائج أدق وعدداً أقل."), 0.0, 1.0, 0.05, lambda v: "%.2f" % v)
         limits.body.addWidget(conf)
         right.addWidget(limits)
 
@@ -94,7 +94,7 @@ class SettingsPage(Page):
         self._gated = (conf, strategy, overlap, regularize, batch)
         if not self.session.sample:   # options that need several sources or features that arrive in later stages
             merge.body.addWidget(label(tr("عند تطابق مبنيين من مصدرين: الدمج الموصى به يُبقي مضلع OpenStreetMap لأنه يحمل نوع المبنى، "
-                                       "و«الأولوية لمصدر واحد» تُبقي مضلع Microsoft أولاً ثم Google ثم OpenStreetMap."), "small", wrap=True))
+                                       "و«الأولوية لمصدر واحد» تُبقي مضلع Microsoft أولاً ثم Google ثم OpenStreetMap ثم Overture."), "small", wrap=True))
             self._apply_availability()
 
     # -------------------------------------------------------------- bound controls
@@ -173,14 +173,14 @@ class SettingsPage(Page):
         """Greys out options that make no sense for the sources currently switched on."""
         conf, strategy, overlap, regularize, batch = self._gated
         enabled = self.session.enabled
-        ml = enabled.get("microsoft") or enabled.get("google")
+        ml = any(enabled.get(k) for k in ("microsoft", "google", "overture"))
         several = sum(1 for k in data.AVAILABLE_SOURCES if enabled.get(k)) > 1
-        dim(conf, bool(ml), tr("ينطبق على مصادر الذكاء الاصطناعي (Microsoft وGoogle)؛ فعّل أحدها."))
+        dim(conf, bool(ml), tr("ينطبق على مصادر الذكاء الاصطناعي (Microsoft وGoogle وOverture)؛ فعّل أحدها."))
         dim(strategy, several, tr("يعمل الدمج عند تفعيل أكثر من مصدر."))
         dim(overlap, several, tr("يعمل الدمج عند تفعيل أكثر من مصدر."))
         dim(regularize, False, tr("يتوفر في مرحلة قادمة."))
         dim(batch, False, tr("يتوفر في مرحلة قادمة."))
-        dim(self.field_checks["f_conf"], bool(ml), tr("لا تحمل بيانات OpenStreetMap درجة ثقة؛ فعّل Microsoft لإضافتها."))
+        dim(self.field_checks["f_conf"], bool(ml), tr("لا تحمل بيانات OpenStreetMap درجة ثقة؛ فعّل Microsoft أو Google أو Overture لإضافتها."))
 
     def on_changed(self, key):
         if key == "sources" and not self.session.sample:
