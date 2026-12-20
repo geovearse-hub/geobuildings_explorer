@@ -9,3 +9,5 @@
 `qgis_overture_test.py OUT_DIR [FIXTURE_DIR]` reads that stand-in through GDAL's Parquet driver and the real plugin window (release discovery, bbox filtering, errors, the QGIS proxy handed to GDAL); it needs GDAL 3.10+ with Parquet and makes no network request outside 127.0.0.1.
 
 `qgis_i18n_test.py` runs a full extraction and export with the English interface, then switches to Arabic and back. The other `qgis_*` suites assert Arabic texts and pin the language with `GB_LANG=ar` (their default).
+
+`qgis_logo_test.py [OUT_DIR]` checks the optional source logos on the cards with temporary PNG/SVG files (shown, fitted, damaged file falls back to the icon); it needs no network and no GDAL Parquet.

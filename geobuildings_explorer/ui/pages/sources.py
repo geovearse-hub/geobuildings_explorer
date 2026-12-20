@@ -3,6 +3,7 @@ from qgis.PyQt.QtWidgets import QFrame, QGridLayout
 
 from ...core import data
 from ...core.data import fmt_int
+from ..logos import source_badge
 from ..theme import C, SOURCE_COLOR
 from ..widgets import (BarProgress, Card, IconBadge, IconLabel, Switch, chip, dim, divider, hbox, label, set_prop,
                        vbox)
@@ -22,7 +23,7 @@ class SourceCard(QFrame):
         self.setLayout(lay)
 
         head = hbox(spacing=12)
-        head.addWidget(IconBadge("building", color, 42, 21), 0, Qt.AlignmentFlag.AlignTop)
+        head.addWidget(source_badge(info.kind, color, 44), 0, Qt.AlignmentFlag.AlignTop)
         names = vbox(spacing=2)
         en = label(info.english, "h2", wrap=True, ltr=True)
         names.addWidget(en)
