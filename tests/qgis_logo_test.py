@@ -39,9 +39,14 @@ def centre(widget, dx=0, dy=0):
 
 
 shipped = logos.FOLDER
-check("no logo files ship with the plugin: every card keeps its icon",
-      not any(logos.logo_path(k) for k in ("microsoft", "google", "osm", "overture")) and all(isinstance(badge_of(i.kind)[1], IconBadge) for i in data.SOURCES),
-      os.listdir(shipped))
+kinds = ("osm", "overture", "microsoft", "google")
+check("the four shipped logo files are found and readable",
+      all(logos.logo_path(k) and logos.logo_pixmap(k, 40, 1.0) is not None for k in kinds), os.listdir(shipped))
+for info in data.SOURCES:
+    card, b = badge_of(info.kind)
+    check("the %s card shows its shipped logo" % info.kind, isinstance(b, logos.LogoBadge), type(b))
+    if info.kind in ("osm", "microsoft"):
+        card.grab().save(os.path.join(OUT, "logo_card_%s_shipped.png" % info.kind))
 
 tmp = tempfile.mkdtemp(prefix="gb_logos_")
 logos.FOLDER = tmp
@@ -61,6 +66,24 @@ red, white_top = centre(b), centre(b, 0, -(b.height() // 2) + 4)
 check("the logo is drawn in the middle and the tile around it is white", red.name().lower() == "#cc0000" and white_top.name().lower() == "#ffffff", (red.name(), white_top.name()))
 check("a wide logo keeps its shape: white above and below, not stretched to the tile", centre(b, 0, -(b.height() // 2) + 9).name().lower() == "#ffffff", centre(b, 0, -(b.height() // 2) + 9).name())
 card.grab().save(os.path.join(OUT, "logo_card_microsoft.png"))
+
+from qgis.PyQt.QtGui import QPainter  # noqa: E402
+margin = QImage(300, 150, QImage.Format.Format_ARGB32)   # two 40x30 blocks in a 300x150 off-white canvas, like a screenshot
+margin.fill(QColor("#F5F5F5"))
+pt = QPainter(margin)
+pt.fillRect(100, 60, 40, 30, QColor("#CC0000"))
+pt.fillRect(160, 60, 40, 30, QColor("#CC0000"))
+pt.end()
+margin.save(os.path.join(tmp, "microsoft.png"))
+logos._cache.clear()
+card, b = badge_of("microsoft")
+img = b.grab().toImage()
+reds = [(x, y) for x in range(img.width()) for y in range(img.height()) if QColor(img.pixel(x, y)).red() > 180 and QColor(img.pixel(x, y)).green() < 60]
+span = (max(x for x, _ in reds) - min(x for x, _ in reds) + 1) if reds else 0
+check("the empty margin around a logo is cut away so the logo fills its tile", span >= 30, span)
+check("a flat off-white background is drawn as the tile's white", QColor(img.pixel(img.width() // 2, img.height() // 2)).name().lower() == "#ffffff", QColor(img.pixel(img.width() // 2, img.height() // 2)).name())
+png.save(os.path.join(tmp, "microsoft.png"))
+logos._cache.clear()
 
 card, b = badge_of("google")
 check("an SVG logo gives a logo badge", isinstance(b, logos.LogoBadge), type(b))

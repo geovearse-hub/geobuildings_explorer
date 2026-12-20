@@ -69,7 +69,7 @@ scripts/package.py       validates the plugin and builds the upload zip
 - The other `tests/qgis_*.py` scripts need the QGIS Python environment (for example the OSGeo4W shell on Windows).
 - `python scripts/package.py` checks the plugin against the QGIS repository rules and writes `dist/geobuildings_explorer.zip`.
 
-Source logos: the plugin ships none, since each belongs to its owner. To show them on the source cards, put `osm`, `overture`, `microsoft` and `google` files (`.svg` or `.png`) in `geobuildings_explorer/resources/logos/` (see the README.txt there) and check each owner's brand rules first. A missing or unreadable file keeps the plain icon.
+Source logos: the source cards show the logos of OpenStreetMap, Overture Maps, Microsoft and Google, only to name the data source. Each logo belongs to its owner and follows that owner's brand rules. The files are in `geobuildings_explorer/resources/logos/` (see the README.txt there); replace one with a file of the same name (`.svg` or `.png`). A missing or unreadable file keeps the plain icon.
 
 Layout: `core/` holds the pure logic (areas, OSM/Overture/Microsoft/Google sources, merge, statistics), `qgis_bridge/` is the only code that talks to the QGIS API, and `ui/` holds the Qt interface.
 

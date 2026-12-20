@@ -1,14 +1,15 @@
-Optional source logos for the source cards.
+Source logos shown on the source cards.
 
-The plugin does not include any logo: each one belongs to its owner and comes with its own usage rules
-(check the owner's brand or press page before you add or share one).
+Each logo belongs to its owner and comes with its own usage rules (brand or press page of the owner):
+OpenStreetMap, Overture Maps, Microsoft and Google. They are used here only to name the data source.
 
-To show a logo, put the file here, named after the source, as SVG or PNG:
+Files, named after the source, as SVG or PNG:
 
-  osm.svg        (or osm.png)        OpenStreetMap
-  overture.svg   (or overture.png)   Overture Maps
-  microsoft.svg  (or microsoft.png)  Microsoft
-  google.svg     (or google.png)     Google
+  osm.png        OpenStreetMap
+  overture.png   Overture Maps
+  microsoft.png  Microsoft
+  google.png     Google
 
-The logo is scaled to fit a white tile on the card. A source without a file, or with a file that cannot be read,
-keeps its plain icon. Restart QGIS or reopen the plugin window after adding files.
+To replace one, put a file with the same name (.svg or .png) here. It is scaled to fit a white tile on the card.
+A source without a file, or with a file that cannot be read, keeps its plain icon.
+Restart QGIS or reopen the plugin window after changing files.
