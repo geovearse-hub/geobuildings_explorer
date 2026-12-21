@@ -14,6 +14,7 @@ import json
 import re
 import struct
 from typing import Dict, Iterator, List, Optional, Tuple
+from urllib.parse import unquote, urljoin
 
 from . import osm
 from .geom import Point
@@ -23,6 +24,7 @@ SOURCE = "overture"
 BUCKET = "overturemaps-us-west-2"
 RELEASES_PATH = "/vsis3/%s/release/" % BUCKET
 FALLBACK_RELEASE = "2026-12-16.0"       # used only when the list of releases cannot be read
+STAC_ROOT = "https://stac.overturemaps.org"      # Overture's catalogue: one small item per Parquet file, with the file's bounding box
 MIN_GDAL = 3100000                       # 3.10: spatial filters are pushed down into Parquet datasets; before it every request scans the world
 MIN_GDAL_TEXT = "3.10"
 MAX_BUILDINGS = 800_000                  # kept in memory as Python objects; more than this needs a smaller area
@@ -52,6 +54,65 @@ def newest_release(names) -> Optional[str]:
 def dataset_path(release: str, bucket: str = BUCKET) -> str:
     """The GDAL name of the whole buildings folder of one release, read as a single layer."""
     return "PARQUET:/vsis3/%s/release/%s/theme=buildings/type=building/" % (bucket, release)
+
+
+
+# --------------------------------------------------------------------------- which files hold an area
+# The buildings are split into a few hundred Parquet files, each covering a compact region. Opening all of them to find the one
+# that holds the area takes minutes, so the catalogue (STAC) is asked first: it lists every file with its bounding box.
+def stac_collection_url(release: str, root: str = STAC_ROOT) -> str:
+    return "%s/%s/buildings/building/collection.json" % (root.rstrip("/"), release)
+
+
+def item_urls(collection_text: str, base_url: str) -> List[str]:
+    """The URLs of the file items listed in a STAC collection (their links are relative to the collection)."""
+    data = json.loads(collection_text)
+    links = data.get("links") if isinstance(data, dict) else None
+    urls = []
+    for link in links or ():
+        if isinstance(link, dict) and link.get("rel") == "item" and isinstance(link.get("href"), str) and link["href"]:
+            urls.append(urljoin(base_url, link["href"]))
+    return urls
+
+
+_HOSTS = (re.compile(r"^https://%s\.s3[.\-][a-z0-9.\-]*amazonaws\.com/(.+)$" % re.escape(BUCKET)),      # virtual-hosted style
+          re.compile(r"^https://s3[.\-][a-z0-9.\-]*amazonaws\.com/%s/(.+)$" % re.escape(BUCKET)),         # path style
+          re.compile(r"^s3://%s/(.+)$" % re.escape(BUCKET)))
+
+
+def file_path_from_href(href: str, release: str, bucket: str = BUCKET) -> Optional[str]:
+    """The GDAL name (/vsis3/...) of a buildings Parquet file given by its S3 address, or None when it is anything else:
+    only files of this release's buildings folder are ever opened, whatever a catalogue says."""
+    for pattern in _HOSTS:
+        m = pattern.match(href or "")
+        if m:
+            key = unquote(m.group(1).split("?")[0])
+            prefix = "release/%s/theme=buildings/type=building/" % release
+            if key.startswith(prefix) and key.endswith(".parquet") and ".." not in key and "/" not in key[len(prefix):]:
+                return "/vsis3/%s/%s" % (bucket, key)
+    return None
+
+
+def parse_item(text: str, release: str, bucket: str = BUCKET) -> Tuple[Tuple[float, float, float, float], str]:
+    """One STAC item -> ((west, south, east, north), '/vsis3/...parquet'). ValueError when it is not what a file item should be."""
+    item = json.loads(text)
+    if not isinstance(item, dict):
+        raise ValueError("item is not an object")
+    box = item.get("bbox")
+    if not isinstance(box, (list, tuple)) or len(box) not in (4, 6) or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box):
+        raise ValueError("item without a bounding box")
+    west, south, east, north = (box[0], box[1], box[2], box[3]) if len(box) == 4 else (box[0], box[1], box[3], box[4])
+    assets = item.get("assets")
+    for asset in (assets.values() if isinstance(assets, dict) else ()):
+        path = file_path_from_href(asset.get("href", "") if isinstance(asset, dict) else "", release, bucket)
+        if path:
+            return (float(west), float(south), float(east), float(north)), path
+    raise ValueError("item without a Parquet file of this release")
+
+
+def intersects(file_box, bbox, margin: float = 1e-6) -> bool:
+    """Do two (west, south, east, north) boxes overlap (a hair of tolerance, so a touching edge is never lost)?"""
+    return not (file_box[2] < bbox[0] - margin or file_box[0] > bbox[2] + margin or file_box[3] < bbox[1] - margin or file_box[1] > bbox[3] + margin)
 
 
 # --------------------------------------------------------------------------- geometry

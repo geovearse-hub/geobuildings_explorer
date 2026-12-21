@@ -4,10 +4,17 @@ when this QGIS cannot do it, and the other sources keep working.
 
 GDAL talks to the network itself, not through QGIS' network manager, so the proxy that QGIS uses is handed to it explicitly
 (`qgis_proxy_options`). No error handler or exception mode is switched on globally: other plugins share the same GDAL.
+
+Two things keep a slow link from looking like a hang. The files that hold the area are found through Overture's catalogue
+(STAC) and only those are opened, instead of the footers of all ~240 files. And every GDAL call runs in a helper thread while
+`read()` watches it: it notices Stop within a second and says in the log what it is waiting for.
 """
 from __future__ import annotations
 
 import contextlib
+import queue
+import threading
+import time
 from typing import Callable, Dict, Iterator, Optional, Tuple
 
 from ..core import overture
@@ -19,8 +26,14 @@ except ImportError:           # a QGIS without the GDAL Python bindings
     gdal = ogr = None
 
 AWS_SCOPE = "/vsis3/" + overture.BUCKET         # the AWS_* options apply to this bucket only, in every GDAL thread
-HTTP_OPTIONS = {"GDAL_HTTP_CONNECTTIMEOUT": "30", "GDAL_HTTP_TIMEOUT": "180", "GDAL_HTTP_MAX_RETRY": "4", "GDAL_HTTP_RETRY_DELAY": "3"}
+# a connection that sends nothing for 30 s is dropped and retried, instead of being waited for
+HTTP_OPTIONS = {"GDAL_HTTP_CONNECTTIMEOUT": "20", "GDAL_HTTP_TIMEOUT": "240", "GDAL_HTTP_MAX_RETRY": "3", "GDAL_HTTP_RETRY_DELAY": "2",
+                "GDAL_HTTP_LOW_SPEED_TIME": "30", "GDAL_HTTP_LOW_SPEED_LIMIT": "500"}
 CHECK_EVERY = 500
+BATCH = 250                  # rows handed from the GDAL thread to the reader at a time
+HEARTBEAT_S = 20.0           # a log line this often while GDAL is busy and nothing arrives
+INDEX_THREADS = 12           # the catalogue is ~240 tiny files; asked in parallel
+_INDEX = {}                  # (catalogue root, release) -> [((west, south, east, north), '/vsis3/...parquet'), ...] for the rest of the QGIS session
 
 
 def qgis_proxy_options() -> Dict[str, str]:
@@ -40,23 +53,58 @@ def qgis_proxy_options() -> Dict[str, str]:
         return {}
 
 
+_cfg_lock = threading.Lock()
+_cfg_users = 0
+_cfg_saved: Dict[str, Optional[str]] = {}
+_cfg_scoped = set()
+
+
 @contextlib.contextmanager
 def _config(scoped: Dict[str, str], plain: Dict[str, str]):
-    """Sets the GDAL options for the length of a read and puts every one of them back afterwards."""
-    old = {k: gdal.GetConfigOption(k) for k in plain}
-    for k, v in scoped.items():
-        gdal.SetPathSpecificOption(AWS_SCOPE, k, v)
-    for k, v in plain.items():
-        gdal.SetConfigOption(k, v)
-    gdal.PushErrorHandler("CPLQuietErrorHandler")      # errors are read back with GetLastErrorMsg and reported in the plugin's own log
+    """Sets the GDAL options for as long as any read is running and puts every one of them back when the last one ends.
+    (A read that was stopped can still be finishing its last network call when the next one starts: they share the options.)"""
+    global _cfg_users
+    with _cfg_lock:
+        for k in plain:
+            _cfg_saved.setdefault(k, gdal.GetConfigOption(k))
+        for k, v in scoped.items():
+            gdal.SetPathSpecificOption(AWS_SCOPE, k, v)
+            _cfg_scoped.add(k)
+        for k, v in plain.items():
+            gdal.SetConfigOption(k, v)
+        _cfg_users += 1
     try:
         yield
     finally:
-        gdal.PopErrorHandler()
-        for k in scoped:
-            gdal.SetPathSpecificOption(AWS_SCOPE, k, None)
-        for k, v in old.items():
-            gdal.SetConfigOption(k, v)
+        with _cfg_lock:
+            _cfg_users -= 1
+            if _cfg_users == 0:
+                for k in _cfg_scoped:
+                    gdal.SetPathSpecificOption(AWS_SCOPE, k, None)
+                for k, v in _cfg_saved.items():
+                    gdal.SetConfigOption(k, v)
+                _cfg_scoped.clear()
+                _cfg_saved.clear()
+
+
+class _Stopped(Exception):
+    """The reader went away (Stop was pressed): the helper thread leaves quietly."""
+
+
+def _read_url(url: str) -> str:
+    """A small text file over HTTP(S) through GDAL (so it uses the same proxy and time limits as the data)."""
+    path = "/vsicurl/" + url
+    st = gdal.VSIStatL(path, gdal.VSI_STAT_SIZE_FLAG)
+    f = gdal.VSIFOpenL(path, "rb") if st is not None else None
+    if f is None:
+        raise overture.ReadError(gdal.GetLastErrorMsg() or url)
+    try:
+        data = gdal.VSIFReadL(1, st.size, f) if st.size else b""
+    finally:
+        gdal.VSIFCloseL(f)
+    if not data:
+        raise overture.ReadError(gdal.GetLastErrorMsg() or url)
+    return bytes(data).decode("utf-8", "replace")
 
 
 def _listing():
@@ -75,10 +123,13 @@ def _value(feature, i):
 class OvertureReader:
     """`read(bbox, log, cancelled)` yields the rows described in core/overture.py for the buildings that touch `bbox`."""
 
-    def __init__(self, options: Optional[Dict[str, str]] = None, release: str = "", proxy: Optional[Callable[[], Dict[str, str]]] = None):
+    def __init__(self, options: Optional[Dict[str, str]] = None, release: str = "", proxy: Optional[Callable[[], Dict[str, str]]] = None,
+                 stac_root: str = overture.STAC_ROOT, heartbeat: float = HEARTBEAT_S):
         self.options = dict(options or {})      # extra GDAL options; the tests point AWS_S3_ENDPOINT at a local server
         self.release = release                  # a fixed release instead of the newest one (tests)
         self._proxy = qgis_proxy_options if proxy is None else proxy
+        self.stac_root = stac_root              # where the file catalogue lives (tests: a local server)
+        self.heartbeat = heartbeat              # seconds of silence before the log says what is being waited for
 
     # ------------------------------------------------------------------ what this QGIS can do
     @staticmethod
@@ -109,31 +160,165 @@ class OvertureReader:
         return scoped, plain
 
     def read(self, bbox, log: Callable[[str, str], None], cancelled: Callable[[], bool]) -> Iterator[dict]:
+        """Yields the rows. The GDAL work happens in a helper thread; this generator relays what it finds, writes the helper's log
+        lines, says every `heartbeat` seconds what is being waited for, and returns within a second of `cancelled()` turning true."""
         self.check()
+        out = queue.Queue(maxsize=8)
+        stop = threading.Event()
+        state = {"step": tr("الاتصال بخادم Overture")}
+        threading.Thread(target=self._work, args=(bbox, out, stop, state), daemon=True, name="overture-read").start()
+        began = last = time.monotonic()
+        try:
+            while True:
+                try:
+                    kind, *payload = out.get(timeout=min(1.0, max(0.05, self.heartbeat)))
+                except queue.Empty:
+                    if cancelled():
+                        return
+                    now = time.monotonic()
+                    if now - last >= self.heartbeat:
+                        last = now
+                        log("info", tr("Overture: ما زلنا في خطوة «%s» (%d ثانية).") % (state["step"], round(now - began)))
+                    continue
+                last = time.monotonic()
+                if kind == "log":
+                    log(payload[0], payload[1])
+                elif kind == "rows":
+                    for row in payload[0]:
+                        yield row
+                elif kind == "error":
+                    raise payload[0]
+                else:                                    # "done"
+                    return
+                if cancelled():
+                    return
+        finally:
+            stop.set()                                   # a helper still inside a network call leaves as soon as it returns
+
+    # ---- the helper thread
+    def _work(self, bbox, out, stop, state) -> None:
+        def put(*item):
+            while True:
+                if stop.is_set():
+                    raise _Stopped()
+                try:
+                    out.put(item, timeout=0.5)
+                    return
+                except queue.Full:
+                    continue
+
         scoped, plain = self._options()
-        with _config(scoped, plain):
-            gdal.VSICurlPartialClearCache(AWS_SCOPE)          # GDAL caches listings and ranges for the whole QGIS session: a new release must be seen
-            release = self.release or overture.newest_release(_listing())
-            if not release:
-                release = overture.FALLBACK_RELEASE
-                log("warning", tr("Overture: تعذّرت قراءة قائمة الإصدارات، سأستخدم الإصدار %s.") % release)
-            log("info", tr("Overture: قراءة الإصدار %s.") % release)
-            gdal.ErrorReset()
+        try:
+            with _config(scoped, plain):
+                gdal.PushErrorHandler("CPLQuietErrorHandler")      # errors are read back with GetLastErrorMsg and reported in the plugin's own log
+                try:
+                    self._pipeline(bbox, put, stop, state)
+                finally:
+                    gdal.PopErrorHandler()
+            put("done")
+        except _Stopped:
+            return
+        except BaseException as exc:                      # noqa: BLE001 - whatever went wrong is handed to the reader, which raises it
             try:
-                ds = gdal.OpenEx(overture.dataset_path(release), gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=["Parquet"])
-                layer = ds.GetLayer(0) if ds is not None else None
-            except RuntimeError as exc:                        # GDAL with exceptions switched on (by another plugin, or GDAL 4)
-                raise overture.ReadError(str(exc))
-            if layer is None:
-                driver = ogr.GetDriverByName("Parquet")
-                if driver is not None and driver.GetMetadataItem("ARROW_DATASET") != "YES":      # the real cause, when that is what is missing
-                    raise overture.Unavailable(tr("مشغّل Parquet في GDAL داخل QGIS لا يقرأ مجلداً كاملاً من الملفات (Arrow Dataset)، وهذا لازم لبيانات Overture. "
-                                                  "استخدم نسخة QGIS تدعمه أو المصادر الأخرى."))
-                raise overture.ReadError(gdal.GetLastErrorMsg() or tr("تعذّر فتح بيانات الإصدار %s") % release)
+                put("error", exc)
+            except _Stopped:
+                return
+
+    def _pipeline(self, bbox, put, stop, state) -> None:
+        gdal.VSICurlPartialClearCache(AWS_SCOPE)          # GDAL caches listings and ranges for the whole QGIS session: a new release must be seen
+        state["step"] = tr("قراءة قائمة إصدارات Overture")
+        release = self.release or overture.newest_release(_listing())
+        if not release:
+            release = overture.FALLBACK_RELEASE
+            put("log", "warning", tr("Overture: تعذّرت قراءة قائمة الإصدارات، سأستخدم الإصدار %s.") % release)
+        put("log", "info", tr("Overture: قراءة الإصدار %s.") % release)
+        files = self._files(release, bbox, put, stop, state)
+        if files is None:                                  # no catalogue: the whole folder as one layer (slow, but it works)
+            self._read(overture.dataset_path(release), bbox, put, stop, state, tr("قراءة المباني"), True)
+            return
+        if not files:
+            put("log", "warning", tr("Overture: لا يوجد في Overture ملف يغطي هذه المنطقة."))
+            return
+        for n, path in enumerate(files, 1):
+            self._read(path, bbox, put, stop, state, tr("قراءة المباني من الملف %d من %d") % (n, len(files)), False)
+
+    def _files(self, release, bbox, put, stop, state):
+        """The Parquet files (/vsis3/...) whose area touches `bbox`; None when the catalogue cannot be read."""
+        key = (self.stac_root, release)
+        index = _INDEX.get(key)
+        if index is None:
+            state["step"] = tr("قراءة فهرس ملفات Overture")
+            began = time.monotonic()
             try:
-                yield from self._rows(layer, bbox, cancelled)
-            finally:
-                layer = ds = None
+                index = self._index(release, stop)
+            except _Stopped:
+                raise
+            except (overture.ReadError, ValueError, RuntimeError, OSError) as exc:
+                put("log", "warning", tr("Overture: تعذّرت قراءة فهرس الملفات (%s)، سأقرأ المجلد كله وهذا أبطأ بكثير.") % str(exc)[:100])
+                return None
+            _INDEX[key] = index
+            put("log", "info", tr("Overture: قُرئ فهرس %d ملفاً في %d ثانية.") % (len(index), round(time.monotonic() - began)))
+        chosen = [path for box, path in index if overture.intersects(box, bbox)]
+        put("log", "info", tr("Overture: منطقتك داخل %d من %d ملفاً، وسأقرأ هذه فقط.") % (len(chosen), len(index)))
+        return chosen
+
+    def _index(self, release, stop):
+        base = overture.stac_collection_url(release, self.stac_root)
+        urls = overture.item_urls(_read_url(base), base)
+        if not urls:
+            raise overture.ReadError(tr("الفهرس لا يضم ملفات"))
+        todo, found, failed = queue.Queue(), {}, []
+        for i, url in enumerate(urls):
+            todo.put((i, url))
+
+        def run():
+            while not stop.is_set() and not failed:
+                try:
+                    i, url = todo.get_nowait()
+                except queue.Empty:
+                    return
+                try:
+                    found[i] = overture.parse_item(_read_url(url), release)
+                except (overture.ReadError, ValueError, RuntimeError, OSError) as exc:
+                    failed.append(exc)
+
+        threads = [threading.Thread(target=run, daemon=True, name="overture-index") for _ in range(min(INDEX_THREADS, len(urls)))]
+        for t in threads:
+            t.start()
+        while any(t.is_alive() for t in threads):
+            if stop.is_set():
+                raise _Stopped()
+            threads[0].join(0.2)
+        if failed:
+            raise failed[0]
+        return [found[i] for i in range(len(urls))]
+
+    def _read(self, path, bbox, put, stop, state, step, whole_folder) -> None:
+        """Opens one Parquet file (or, with `whole_folder`, the folder of all of them) and hands over the rows inside `bbox`."""
+        state["step"] = step
+        gdal.ErrorReset()
+        try:
+            ds = gdal.OpenEx(path, gdal.OF_VECTOR | gdal.OF_READONLY, allowed_drivers=["Parquet"])
+            layer = ds.GetLayer(0) if ds is not None else None
+        except RuntimeError as exc:                        # GDAL with exceptions switched on (by another plugin, or GDAL 4)
+            raise overture.ReadError(str(exc))
+        if layer is None:
+            driver = ogr.GetDriverByName("Parquet")
+            if whole_folder and driver is not None and driver.GetMetadataItem("ARROW_DATASET") != "YES":      # the real cause, when that is what is missing
+                raise overture.Unavailable(tr("مشغّل Parquet في GDAL داخل QGIS لا يقرأ مجلداً كاملاً من الملفات (Arrow Dataset)، وهذا لازم لبيانات Overture. "
+                                              "استخدم نسخة QGIS تدعمه أو المصادر الأخرى."))
+            raise overture.ReadError(gdal.GetLastErrorMsg() or tr("تعذّر فتح بيانات Overture"))
+        try:
+            batch = []
+            for row in self._rows(layer, bbox, stop.is_set):
+                batch.append(row)
+                if len(batch) >= BATCH:
+                    put("rows", batch)
+                    batch = []
+            if batch:
+                put("rows", batch)
+        finally:
+            layer = ds = None
 
     @staticmethod
     def _rows(layer, bbox, cancelled) -> Iterator[dict]:

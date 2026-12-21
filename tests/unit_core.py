@@ -863,6 +863,46 @@ check("overture: source tables know it", "overture" in extract.IMPLEMENTED and "
 check("overture: it is not part of the demo numbers", [x.kind for x in _data.SOURCES if x.in_sample] == ["microsoft", "google", "osm"]
       and sum(x.count for x in _data.SOURCES if x.in_sample) == _data.RAW_BUILDINGS)
 
+# ---- Overture's file catalogue (STAC): which Parquet files hold an area
+_REL = "2026-12-16.0"
+_KEY = "release/%s/theme=buildings/type=building/part-00299-abc-c000.zstd.parquet" % _REL
+_WANT = "/vsis3/overturemaps-us-west-2/" + _KEY
+check("stac: collection URL", overture.stac_collection_url(_REL) == "https://stac.overturemaps.org/2026-12-16.0/buildings/building/collection.json"
+      and overture.stac_collection_url(_REL, "http://x/stac/") == "http://x/stac/2026-12-16.0/buildings/building/collection.json")
+_base = overture.stac_collection_url(_REL)
+check("stac: item links are resolved against the collection, other links ignored",
+      overture.item_urls(json.dumps({"links": [{"rel": "root", "href": "../../../catalog.json"}, {"rel": "item", "href": "./00000/00000.json"},
+                                              {"rel": "item", "href": "./00001/00001.json"}, {"rel": "item"}, "junk"]}), _base)
+      == ["https://stac.overturemaps.org/2026-12-16.0/buildings/building/00000/00000.json", "https://stac.overturemaps.org/2026-12-16.0/buildings/building/00001/00001.json"])
+check("stac: a collection without links gives no items", overture.item_urls("{}", _base) == [] and overture.item_urls("[]", _base) == [])
+_hosts = ("https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/" + _KEY, "https://overturemaps-us-west-2.s3.amazonaws.com/" + _KEY,
+          "https://s3.us-west-2.amazonaws.com/overturemaps-us-west-2/" + _KEY, "s3://overturemaps-us-west-2/" + _KEY,
+          "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/" + _KEY.replace("=", "%3D"))
+check("stac: every spelling of the S3 address gives the same GDAL name", all(overture.file_path_from_href(h, _REL) == _WANT for h in _hosts),
+      [overture.file_path_from_href(h, _REL) for h in _hosts])
+_bad = ("https://evil.example.com/" + _KEY, "s3://other-bucket/" + _KEY, "https://overturemaps-us-west-2.s3.amazonaws.com.evil.com/" + _KEY,
+        "s3://overturemaps-us-west-2/release/2026-11-19.0/theme=buildings/type=building/x.parquet",
+        "s3://overturemaps-us-west-2/release/%s/theme=places/type=place/x.parquet" % _REL, "s3://overturemaps-us-west-2/" + _KEY.replace("part", "../part"),
+        "s3://overturemaps-us-west-2/" + _KEY[:-8] + ".csv", "s3://overturemaps-us-west-2/" + _KEY.replace("type=building/", "type=building/sub/"), "", None)
+check("stac: anything that is not a buildings file of this release is refused", not any(overture.file_path_from_href(h, _REL) for h in _bad),
+      [h for h in _bad if overture.file_path_from_href(h, _REL)])
+_item = {"type": "Feature", "id": "00299", "bbox": [77.6832, 17.9218, 80.2285, 20.1685], "properties": {},
+         "assets": {"aws": {"href": _hosts[0], "alternate": {"s3": {"href": _hosts[3]}}}, "azure": {"href": "https://overturemapswestus2.blob.core.windows.net/" + _KEY}}}
+check("stac: an item gives its box and its file", overture.parse_item(json.dumps(_item), _REL) == ((77.6832, 17.9218, 80.2285, 20.1685), _WANT))
+_item3d = dict(_item, bbox=[1, 2, 3, 4, 5, 6])
+check("stac: a six-value box (min x, y, z, max x, y, z) is read as west, south, east, north", overture.parse_item(json.dumps(_item3d), _REL)[0] == (1.0, 2.0, 4.0, 5.0),
+      overture.parse_item(json.dumps(_item3d), _REL)[0])
+for _name, _broken in (("no box", {k: v for k, v in _item.items() if k != "bbox"}), ("short box", dict(_item, bbox=[1, 2, 3])), ("text box", dict(_item, bbox=["a", "b", "c", "d"])),
+                       ("no assets", dict(_item, assets={})), ("foreign file", dict(_item, assets={"aws": {"href": "https://evil.example.com/" + _KEY}})), ("not an object", [1])):
+    try:
+        overture.parse_item(json.dumps(_broken), _REL)
+        check("stac: a broken item is refused (%s)" % _name, False)
+    except ValueError:
+        check("stac: a broken item is refused (%s)" % _name, True)
+check("stac: boxes that touch or overlap are kept, far ones are not",
+      overture.intersects((0, 0, 10, 10), (5, 5, 6, 6)) and overture.intersects((0, 0, 10, 10), (10, 0, 11, 1)) and overture.intersects((0, 0, 10, 10), (-5, -5, 0, 0))
+      and not overture.intersects((0, 0, 10, 10), (10.1, 0, 11, 1)) and not overture.intersects((0, 0, 10, 10), (0, 20, 1, 21)))
+
 # ---- interface languages: the English catalogue covers every Arabic text of the code
 import ast, re  # noqa: E402
 from geobuildings_explorer.core import data as _data, i18n, terms as _terms  # noqa: E402

@@ -97,6 +97,26 @@ def write_file(path: str, rows) -> None:
     pq.write_table(table, path, compression="zstd", row_group_size=150)
 
 
+def write_stac(root: str, release: str = None) -> None:
+    """The catalogue of one release the way stac.overturemaps.org lays it out: a collection that links one small item per Parquet file,
+    each with the file's bounding box and its S3 address."""
+    release = release or LATEST
+    base = os.path.join(root, "stac", release, "buildings", "building")
+    links = [{"rel": "root", "href": "../../../catalog.json", "type": "application/json"}]
+    for n, bounds in enumerate(AREAS.values()):
+        name = "%05d" % n
+        key = "release/%s/theme=buildings/type=building/part-%05d-fixture-c000.zstd.parquet" % (release, n)
+        item = {"type": "Feature", "stac_version": "1.1.0", "id": name, "bbox": list(bounds), "properties": {},
+                "assets": {"aws": {"href": "s3://%s/%s" % (BUCKET, key)},
+                           "azure": {"href": "https://overturemapswestus2.blob.core.windows.net/" + key}}}
+        os.makedirs(os.path.join(base, name), exist_ok=True)
+        with open(os.path.join(base, name, name + ".json"), "w") as fh:
+            json.dump(item, fh)
+        links.append({"rel": "item", "href": "./%s/%s.json" % (name, name), "type": "application/geo+json"})
+    with open(os.path.join(base, "collection.json"), "w") as fh:
+        json.dump({"type": "Collection", "id": "building", "stac_version": "1.1.0", "links": links}, fh)
+
+
 def build(root: str, counts=(620, 410, 300)) -> dict:
     """Returns {name: [rows]} of the latest release, so tests can compare against what was written."""
     written = {}
@@ -106,6 +126,7 @@ def build(root: str, counts=(620, 410, 300)) -> dict:
         write_file(os.path.join(root, BUCKET, "release", LATEST, "theme=buildings", "type=building", "part-%05d-fixture-c000.zstd.parquet" % n), rows)
     write_file(os.path.join(root, BUCKET, "release", OLDER, "theme=buildings", "type=building", "part-00000-fixture-c000.zstd.parquet"),
                rows_for("damanhour", AREAS["damanhour"], 50, seed=99))
+    write_stac(root)
     return written
 
 

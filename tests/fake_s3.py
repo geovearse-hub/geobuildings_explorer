@@ -10,6 +10,7 @@ It only exists so the Overture reader can be exercised end to end without the ne
 import http.server
 import os
 import threading
+import time
 import urllib.parse
 from xml.sax.saxutils import escape
 
@@ -66,6 +67,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.unquote(url.path).lstrip("/")
         rng = self.headers.get("Range", "")
         self.server.requests.append((self.command, path + ("?" + url.query if url.query else ""), rng))
+        if self.server.delay and path.endswith(self.server.delay_suffix):
+            time.sleep(self.server.delay)
         if self.server.fail_with and path.endswith(self.server.fail_suffix):
             return self._reply(self.server.fail_with, b"<Error><Code>Boom</Code></Error>")
         bucket, _, key = path.partition("/")
@@ -108,6 +111,7 @@ class FakeS3:
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
         self.server.root, self.server.requests = root, []
         self.server.fail_with, self.server.fail_suffix = 0, ""
+        self.server.delay, self.server.delay_suffix = 0.0, ""
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
@@ -121,6 +125,15 @@ class FakeS3:
     def fail(self, status: int, suffix: str = "") -> None:
         """Answer every request whose path ends with `suffix` (all of them when empty) with this HTTP status."""
         self.server.fail_with, self.server.fail_suffix = status, suffix
+
+    def slow(self, seconds: float, suffix: str = "") -> None:
+        """Wait this long before answering every request whose path ends with `suffix` (all of them when empty); 0 switches it off."""
+        self.server.delay, self.server.delay_suffix = seconds, suffix
+
+    @property
+    def stac(self) -> str:
+        """Where the fixture's file catalogue is served (the `stac` folder of the root), for OvertureReader(stac_root=...)."""
+        return "http://" + self.endpoint + "/stac"
 
     def __enter__(self):
         self.thread.start()

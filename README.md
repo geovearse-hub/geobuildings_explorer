@@ -40,12 +40,12 @@ The plugin contacts only the services below, and only while you extract data or 
 | Purpose | Service |
 | --- | --- |
 | OpenStreetMap buildings | Public Overpass API servers |
-| Overture buildings | The public Overture Maps bucket on Amazon S3 (`overturemaps-us-west-2`, anonymous read-only), reached by GDAL; the QGIS proxy setting is passed to it |
+| Overture buildings | The public Overture Maps bucket on Amazon S3 (`overturemaps-us-west-2`, anonymous read-only) and Overture's file catalogue (`stac.overturemaps.org`, small JSON files that say which data file covers which area), both reached by GDAL; the QGIS proxy setting is passed to it |
 | Microsoft footprints | The public Microsoft building-footprints dataset files |
 | Google footprints | The public Google Open Buildings v3 dataset files |
 | Map background | Esri World Imagery tiles (attribution is shown on the map) |
 
-Overture data is not cached: only the area you choose is read, each time. Downloaded Microsoft and Google dataset files are cached in the `geobuildings_cache` folder of your QGIS profile (7 days; 30 days for Google). Nothing is uploaded and no usage data is collected.
+Overture data is not cached: only the files that cover the area you choose are opened, and only the area is read, each time (the file catalogue is kept in memory until QGIS closes). Downloaded Microsoft and Google dataset files are cached in the `geobuildings_cache` folder of your QGIS profile (7 days; 30 days for Google). Nothing is uploaded and no usage data is collected.
 
 ## Data licenses
 

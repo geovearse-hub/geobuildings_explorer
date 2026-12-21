@@ -404,15 +404,13 @@ OVERTURE_PROGRESS_SCALE = 60000   # the total is unknown until the read ends, so
 
 
 def _extract_overture(ctx: _Ctx, reader, progress: Callable[[float], None]) -> List[Building]:
-    """Reads the Overture buildings of the area through `reader` (qgis_bridge/overture.py): one filtered read of the whole dataset."""
+    """Reads the Overture buildings of the area through `reader` (qgis_bridge/overture.py). The reader finds the files that hold the
+    area, says in the log what it is waiting for when the link is slow, and returns promptly when the job is stopped."""
     f, kept, seen = ctx.filter, [], 0
-    ctx.log("info", tr("Overture: الاتصال بالبيانات المفتوحة. قد تستغرق القراءة الأولى بضع دقائق لأن الخادم يبحث عن منطقتك بين ملفات العالم كله."))
-    waiting = _Waiting(ctx, tr("Overture: ما زلنا ننتظر ردّ الخادم"))
-    waiting.__enter__()
+    ctx.log("info", tr("Overture: الاتصال بالبيانات المفتوحة. أول خطوة تحديد الملفات التي فيها منطقتك، وقد تأخذ دقيقة أو أكثر على اتصال بطيء."))
     rows = reader.read(ctx.req.aoi.bbox, ctx.log, ctx.cancelled)
     try:
         for row in rows:
-            waiting.stop.set()                                   # rows are flowing: the data speaks for itself now
             seen += 1
             if seen % 500 == 0:
                 ctx.check()
@@ -436,7 +434,6 @@ def _extract_overture(ctx: _Ctx, reader, progress: Callable[[float], None]) -> L
     except overture.ReadError as exc:
         raise ExtractionError(tr("تعذّرت قراءة بيانات Overture (%s). تحقّق من الإنترنت أو من إعدادات الوكيل في QGIS.") % str(exc)[:120])
     finally:
-        waiting.stop.set()
         close = getattr(rows, "close", None)
         if close:
             close()                                              # puts the GDAL options back even when the loop ended early

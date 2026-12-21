@@ -99,6 +99,11 @@ def options(s3, **extra):
     return o
 
 
+def mk(s3, release="", **extra):
+    """A reader for the fake bucket, with its own local copy of Overture's file catalogue (never the real one)."""
+    return bridge.OvertureReader(options(s3), release=release, proxy=lambda: {}, stac_root=extra.pop("stac_root", s3.stac), **extra)
+
+
 def read_all(reader, bbox=BBOX, cancelled=lambda: False):
     logs = []
     rows = list(reader.read(bbox, lambda lvl, txt: logs.append((lvl, txt)), cancelled))
@@ -106,7 +111,7 @@ def read_all(reader, bbox=BBOX, cancelled=lambda: False):
 
 
 with FakeS3(fixture) as s3:
-    reader = bridge.OvertureReader(options(s3), proxy=lambda: {})
+    reader = mk(s3)
     rows, logs = read_all(reader)
     got = {r["id"] for r in rows}
     check("reader: exactly the buildings touching the bbox", got == exp_touch, (len(got), len(exp_touch)))
@@ -131,15 +136,16 @@ with FakeS3(fixture) as s3:
     far, _ = read_all(reader, (-10.0, 30.0, -9.9, 30.1))
     check("reader: an area with no buildings gives no rows, not an error", far == [])
 
-    cancelled_rows, _ = read_all(reader, WHOLE, cancelled=lambda: True)
-    check("reader: cancel stops early", 0 < len(cancelled_rows) < 620, len(cancelled_rows))
+    seen = []
+    cancelled_rows, _ = read_all(reader, WHOLE, cancelled=lambda: len(seen) > 0 or seen.append(1))
+    check("reader: cancel stops early", len(cancelled_rows) < 620, len(cancelled_rows))
 
-    pinned, plogs = read_all(bridge.OvertureReader(options(s3), release="2026-11-19.0", proxy=lambda: {}), WHOLE)
+    pinned, plogs = read_all(mk(s3, "2026-11-19.0"), WHOLE)
     check("reader: a pinned release is honoured", len(pinned) == 50 and any("2026-11-19.0" in t for _, t in plogs), (len(pinned), plogs))
 
     # errors ---------------------------------------------------------------------------------------------
     try:
-        read_all(bridge.OvertureReader(options(s3), release="2020-01-01.0", proxy=lambda: {}))
+        read_all(mk(s3, "2020-01-01.0"))
         check("reader: a missing release is an error", False)
     except overture.ReadError as exc:
         check("reader: a missing release is a ReadError with GDAL's reason", str(exc), str(exc))
@@ -156,7 +162,7 @@ with FakeS3(fixture) as s3:
     real_ogr = bridge.ogr
     bridge.ogr = _NoDataset
     try:
-        read_all(bridge.OvertureReader(options(s3), release="2020-01-01.0", proxy=lambda: {}))
+        read_all(mk(s3, "2020-01-01.0"))
         check("reader: a driver without Arrow Dataset support is named as the cause", False)
     except overture.Unavailable as exc:
         check("reader: a driver without Arrow Dataset support is named as the cause", "Arrow" in str(exc), str(exc))
@@ -177,9 +183,67 @@ with FakeS3(fixture) as s3:
     # the QGIS proxy is handed to GDAL -----------------------------------------------------------------------
     s3.requests.clear()
     proxied = bridge.OvertureReader({"AWS_S3_ENDPOINT": "s3.fake.invalid", "AWS_HTTPS": "NO", "AWS_VIRTUAL_HOSTING": "FALSE",
-                                     "GDAL_HTTP_MAX_RETRY": "0"}, release="2026-12-16.0", proxy=lambda: {"GDAL_HTTP_PROXY": s3.endpoint})
+                                     "GDAL_HTTP_MAX_RETRY": "0"}, release="2026-12-16.0", proxy=lambda: {"GDAL_HTTP_PROXY": s3.endpoint}, stac_root="http://s3.fake.invalid/stac")
     prows, _ = read_all(proxied)
     check("proxy: the data arrives through the proxy address", len(s3.requests) > 0 and {r["id"] for r in prows} == exp_touch, (len(s3.requests), len(prows)))
+
+    # which files are opened: the catalogue ---------------------------------------------------------------------
+    import re
+    import threading
+
+    def idle():
+        return not any(t.name.startswith("overture-") for t in threading.enumerate())
+
+    def cold():                                            # forget the catalogue, here and in GDAL's own HTTP cache
+        bridge._INDEX.clear()
+        gdal.VSICurlClearCache()
+
+    cold()
+    s3.requests.clear()
+    r1 = mk(s3)
+    rows1, logs1 = read_all(r1)
+    paths1 = [p for _, p, _ in s3.requests]
+    check("catalogue: only the file that holds the area is opened", {r["id"] for r in rows1} == exp_touch and any("part-00000" in p for p in paths1)
+          and not any("part-00001" in p or "part-00002" in p for p in paths1), [p for p in paths1 if "part-0000" in p][:4])
+    check("catalogue: it was asked for the collection and every file item", any(p.endswith("collection.json") for p in paths1)
+          and len({p for p in paths1 if p.startswith("stac/") and p.endswith(".json") and not p.endswith("collection.json")}) == 3, paths1[:6])
+    check("catalogue: the log says which files will be read", any(re.search(r"\b1\b.*\b3\b", t) for _, t in logs1 if "Overture" in t), logs1)
+    s3.requests.clear()
+    again1, _ = read_all(r1)
+    check("catalogue: the index is kept for the rest of the session", {r["id"] for r in again1} == exp_touch and not any(p.startswith("stac/") for _, p, _ in s3.requests),
+          [p for _, p, _ in s3.requests if p.startswith("stac/")][:3])
+    two = (29.9, 31.0, 30.5, 31.2)
+    rows2, _ = read_all(mk(s3), two)
+    exp2 = {i for i, env, _ in every if touches(env, two)}
+    check("catalogue: an area over two files reads both", {r["id"] for r in rows2} == exp2 and len(exp2 - exp_touch) > 0, (len(rows2), len(exp2)))
+    cold()
+    rows3, logs3 = read_all(mk(s3, stac_root=s3.stac + "/nowhere"))
+    check("catalogue down: the whole folder is read instead, with a warning, and the same buildings come back",
+          {r["id"] for r in rows3} == exp_touch and any(lvl == "warning" for lvl, _ in logs3), logs3)
+
+    # a slow link: Stop answers at once and the log says what is being waited for ----------------------------------
+    def stopped_read(reader, seconds):
+        t0, logs = time.monotonic(), []
+        got = list(reader.read(BBOX, lambda lvl, txt: logs.append((lvl, txt)), lambda: time.monotonic() - t0 > seconds))
+        return got, logs, time.monotonic() - t0
+
+    cold()
+    s3.slow(3.0, ".json")
+    got, slogs, took = stopped_read(mk(s3, stac_root=s3.stac + "/", heartbeat=0.4), 1.2)
+    check("stop works while the catalogue is slow: back in about a second, not when the server finally answers", got == [] and took < 2.2, took)
+    check("a slow server gives waiting lines that name the step", sum(1 for lvl, t in slogs if lvl == "info" and ("فهرس" in t or "index" in t)) >= 1, slogs)
+    s3.slow(0)
+    check("the helper threads finish on their own after a stop", wait(idle, 30))
+    check("GDAL options are put back after a stopped read", gdal.GetConfigOption("GDAL_HTTP_MAX_RETRY") is None and gdal.GetPathSpecificOption(bridge.AWS_SCOPE, "AWS_S3_ENDPOINT") is None)
+    read_all(mk(s3))                                      # fills the index again
+    s3.slow(3.0, ".parquet")
+    got, slogs, took = stopped_read(mk(s3, heartbeat=0.4), 1.2)
+    check("stop works while a data file is slow to answer", got == [] and took < 2.2, took)
+    check("the waiting lines name the data step", any(lvl == "info" and ("المباني" in t or "buildings" in t) for lvl, t in slogs), slogs)
+    s3.slow(0)
+    check("helper threads finish after the second stop", wait(idle, 30))
+    after, _ = read_all(mk(s3))
+    check("a fresh read works after stopped ones", {r["id"] for r in after} == exp_touch, len(after))
 
 # qgis_proxy_options reads QGIS' settings ----------------------------------------------------------------
 from qgis.core import QgsNetworkAccessManager  # noqa: E402
@@ -220,7 +284,7 @@ bridge.ogr = real_ogr
 
 # ---------------------------------------------------------------------------------------------- the pipeline (core + reader)
 with FakeS3(fixture) as s3:
-    reader = bridge.OvertureReader(options(s3), proxy=lambda: {})
+    reader = mk(s3)
     aoi = Aoi.from_bbox(*BBOX, "coordinates")
     events = []
     req = extract.Request(aoi=aoi, settings=dict(DEFAULT_SETTINGS), sources=["overture"], area_name="x", cache_dir=tmp)
@@ -276,7 +340,7 @@ with FakeS3(fixture) as s3:
     plugin.initGui(); plugin.run()
     win, host, s = plugin.window, plugin.host, plugin.window.session
     win.resize(1400, 900); win.show(); pump(300)
-    host.overture_reader = bridge.OvertureReader(options(s3), proxy=lambda: {})
+    host.overture_reader = mk(s3)
     check("window: Overture is a source card, off at start", "overture" in s.enabled and s.enabled["overture"] is False and s.enabled["osm"], s.enabled)
     win.go("sources"); pump(200)
     win.pages["sources"].grab().save(os.path.join(OUT, "ov_sources.png"))
