@@ -12,6 +12,7 @@ Two things keep a slow link from looking like a hang. The files that hold the ar
 from __future__ import annotations
 
 import contextlib
+import gzip
 import queue
 import threading
 import time
@@ -91,20 +92,30 @@ class _Stopped(Exception):
     """The reader went away (Stop was pressed): the helper thread leaves quietly."""
 
 
+def _short(url: str) -> str:
+    return url.split("://", 1)[-1][-70:]
+
+
 def _read_url(url: str) -> str:
-    """A small text file over HTTP(S) through GDAL (so it uses the same proxy and time limits as the data)."""
+    """A small text file over HTTP(S) through GDAL (so it uses the same proxy and time limits as the data).
+    A host that stores its JSON compressed sends it compressed even though GDAL did not ask for that: the gzip header is recognised."""
     path = "/vsicurl/" + url
     st = gdal.VSIStatL(path, gdal.VSI_STAT_SIZE_FLAG)
     f = gdal.VSIFOpenL(path, "rb") if st is not None else None
     if f is None:
-        raise overture.ReadError(gdal.GetLastErrorMsg() or url)
+        raise overture.ReadError("%s: %s" % (_short(url), gdal.GetLastErrorMsg() or tr("لا يوجد ردّ")))
     try:
-        data = gdal.VSIFReadL(1, st.size, f) if st.size else b""
+        data = bytes(gdal.VSIFReadL(1, st.size, f) or b"") if st.size else b""
     finally:
         gdal.VSIFCloseL(f)
     if not data:
-        raise overture.ReadError(gdal.GetLastErrorMsg() or url)
-    return bytes(data).decode("utf-8", "replace")
+        raise overture.ReadError("%s: %s" % (_short(url), gdal.GetLastErrorMsg() or tr("ردّ فارغ")))
+    try:
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        return data.decode("utf-8")
+    except (OSError, EOFError, ValueError) as exc:
+        raise overture.ReadError("%s: %s" % (_short(url), exc))
 
 
 def _listing():
@@ -254,7 +265,7 @@ class OvertureReader:
             except _Stopped:
                 raise
             except (overture.ReadError, ValueError, RuntimeError, OSError) as exc:
-                put("log", "warning", tr("Overture: تعذّرت قراءة فهرس الملفات (%s)، سأقرأ المجلد كله وهذا أبطأ بكثير.") % str(exc)[:100])
+                put("log", "warning", tr("Overture: تعذّرت قراءة فهرس الملفات (%s)، سأقرأ المجلد كله وهذا أبطأ بكثير.") % (str(exc) or type(exc).__name__)[:180])
                 return None
             _INDEX[key] = index
             put("log", "info", tr("Overture: قُرئ فهرس %d ملفاً في %d ثانية.") % (len(index), round(time.monotonic() - began)))
@@ -264,9 +275,12 @@ class OvertureReader:
 
     def _index(self, release, stop):
         base = overture.stac_collection_url(release, self.stac_root)
-        urls = overture.item_urls(_read_url(base), base)
+        try:
+            urls = overture.item_urls(_read_url(base), base)
+        except ValueError as exc:
+            raise overture.ReadError("%s: %s" % (_short(base), exc))
         if not urls:
-            raise overture.ReadError(tr("الفهرس لا يضم ملفات"))
+            raise overture.ReadError("%s: %s" % (_short(base), tr("الفهرس لا يضم ملفات")))
         todo, found, failed = queue.Queue(), {}, []
         for i, url in enumerate(urls):
             todo.put((i, url))
@@ -279,8 +293,10 @@ class OvertureReader:
                     return
                 try:
                     found[i] = overture.parse_item(_read_url(url), release)
-                except (overture.ReadError, ValueError, RuntimeError, OSError) as exc:
+                except overture.ReadError as exc:
                     failed.append(exc)
+                except (ValueError, RuntimeError, OSError) as exc:
+                    failed.append(overture.ReadError("%s: %s" % (_short(url), exc)))
 
         threads = [threading.Thread(target=run, daemon=True, name="overture-index") for _ in range(min(INDEX_THREADS, len(urls)))]
         for t in threads:

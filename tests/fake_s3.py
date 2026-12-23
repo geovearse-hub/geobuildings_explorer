@@ -9,6 +9,7 @@ It only exists so the Overture reader can be exercised end to end without the ne
 """
 import http.server
 import os
+import gzip
 import threading
 import time
 import urllib.parse
@@ -80,17 +81,26 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         full = os.path.normpath(os.path.join(bucket_dir, key))
         if not full.startswith(os.path.normpath(bucket_dir)) or not os.path.isfile(full):
             return self._reply(404, b"<Error><Code>NoSuchKey</Code></Error>")
-        size = os.path.getsize(full)
+        with open(full, "rb") as fh:
+            content = fh.read() if self.server.gzip_suffix and path.endswith(self.server.gzip_suffix) else None
+        if content is not None:
+            content = gzip.compress(content)
+        size = len(content) if content is not None else os.path.getsize(full)
         start, end, code = 0, size - 1, 200
         if rng.startswith("bytes="):
             a, _, b = rng[6:].partition("-")
             start = int(a) if a else max(0, size - int(b))
             end = min(int(b), size - 1) if a and b else size - 1
             code = 206
-        with open(full, "rb") as fh:
-            fh.seek(start)
-            body = fh.read(end - start + 1)
+        if content is not None:
+            body = content[start:end + 1]
+        else:
+            with open(full, "rb") as fh:
+                fh.seek(start)
+                body = fh.read(end - start + 1)
         extra = {"Content-Range": "bytes %d-%d/%d" % (start, end, size)} if code == 206 else {}
+        if content is not None:
+            extra["Content-Encoding"] = "gzip"
         extra["Last-Modified"] = "Wed, 16 Dec 2026 00:00:00 GMT"
         extra["ETag"] = '"x"'
         if self.command == "HEAD":
@@ -112,6 +122,7 @@ class FakeS3:
         self.server.root, self.server.requests = root, []
         self.server.fail_with, self.server.fail_suffix = 0, ""
         self.server.delay, self.server.delay_suffix = 0.0, ""
+        self.server.gzip_suffix = ""
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
@@ -129,6 +140,10 @@ class FakeS3:
     def slow(self, seconds: float, suffix: str = "") -> None:
         """Wait this long before answering every request whose path ends with `suffix` (all of them when empty); 0 switches it off."""
         self.server.delay, self.server.delay_suffix = seconds, suffix
+
+    def gzip_files(self, suffix: str = ".json") -> None:
+        """Serve files ending with `suffix` gzip-compressed with Content-Encoding: gzip whatever the client asked for (a host that stores its JSON that way); "" switches it off."""
+        self.server.gzip_suffix = suffix
 
     @property
     def stac(self) -> str:

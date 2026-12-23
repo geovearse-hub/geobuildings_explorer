@@ -519,4 +519,5 @@ EN_TEXT = {
     'قراءة المباني من الملف %d من %d': 'Reading the buildings from file %d of %d',
     'قراءة فهرس ملفات Overture': 'Reading the Overture file index',
     'قراءة قائمة إصدارات Overture': 'Reading the Overture release list',
+    'لا يوجد ردّ': 'no answer',
 }

@@ -221,6 +221,24 @@ with FakeS3(fixture) as s3:
     check("catalogue down: the whole folder is read instead, with a warning, and the same buildings come back",
           {r["id"] for r in rows3} == exp_touch and any(lvl == "warning" for lvl, _ in logs3), logs3)
 
+    # a host that stores its catalogue compressed: GDAL gets gzip bytes it did not ask for
+    cold()
+    s3.gzip_files(".json")
+    s3.requests.clear()
+    rows5, logs5 = read_all(mk(s3))
+    check("catalogue stored gzip-compressed on the host: still read, only the right file opened",
+          {r["id"] for r in rows5} == exp_touch and not any(lvl == "warning" for lvl, _ in logs5)
+          and not any("part-00001" in p or "part-00002" in p for _, p, _ in s3.requests), logs5)
+    s3.gzip_files("")
+    cold()
+    s3.fail(404, "00001.json")
+    rows6, logs6 = read_all(mk(s3))
+    warn = [t for lvl, t in logs6 if lvl == "warning"]
+    check("a catalogue item that cannot be read: the warning names the file, the folder is read instead",
+          {r["id"] for r in rows6} == exp_touch and len(warn) == 1 and "00001.json" in warn[0], warn)
+    s3.fail(0)
+    cold()
+
     # a slow link: Stop answers at once and the log says what is being waited for ----------------------------------
     def stopped_read(reader, seconds):
         t0, logs = time.monotonic(), []
