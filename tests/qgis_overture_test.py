@@ -148,26 +148,7 @@ with FakeS3(fixture) as s3:
         read_all(mk(s3, "2020-01-01.0"))
         check("reader: a missing release is an error", False)
     except overture.ReadError as exc:
-        check("reader: a missing release is a ReadError with GDAL's reason", str(exc), str(exc))
-    class _Driver:
-        @staticmethod
-        def GetMetadataItem(key):
-            return None
-
-    class _NoDataset:
-        @staticmethod
-        def GetDriverByName(name):
-            return _Driver()
-
-    real_ogr = bridge.ogr
-    bridge.ogr = _NoDataset
-    try:
-        read_all(mk(s3, "2020-01-01.0"))
-        check("reader: a driver without Arrow Dataset support is named as the cause", False)
-    except overture.Unavailable as exc:
-        check("reader: a driver without Arrow Dataset support is named as the cause", "Arrow" in str(exc), str(exc))
-    finally:
-        bridge.ogr = real_ogr
+        check("reader: a missing release is a ReadError with the reason", str(exc), str(exc))
     s3.fail(500, ".parquet")
     try:
         read_all(reader)
@@ -183,7 +164,7 @@ with FakeS3(fixture) as s3:
     # the QGIS proxy is handed to GDAL -----------------------------------------------------------------------
     s3.requests.clear()
     proxied = bridge.OvertureReader({"AWS_S3_ENDPOINT": "s3.fake.invalid", "AWS_HTTPS": "NO", "AWS_VIRTUAL_HOSTING": "FALSE",
-                                     "GDAL_HTTP_MAX_RETRY": "0"}, release="2026-12-16.0", proxy=lambda: {"GDAL_HTTP_PROXY": s3.endpoint}, stac_root="http://s3.fake.invalid/stac")
+                                     "GDAL_HTTP_MAX_RETRY": "0"}, release="2026-12-16.0", proxy=lambda: {"GDAL_HTTP_PROXY": s3.endpoint}, stac_root=s3.stac)      # the catalogue goes through QGIS, which applies its own proxy
     prows, _ = read_all(proxied)
     check("proxy: the data arrives through the proxy address", len(s3.requests) > 0 and {r["id"] for r in prows} == exp_touch, (len(s3.requests), len(prows)))
 
@@ -217,9 +198,15 @@ with FakeS3(fixture) as s3:
     exp2 = {i for i, env, _ in every if touches(env, two)}
     check("catalogue: an area over two files reads both", {r["id"] for r in rows2} == exp2 and len(exp2 - exp_touch) > 0, (len(rows2), len(exp2)))
     cold()
-    rows3, logs3 = read_all(mk(s3, stac_root=s3.stac + "/nowhere"))
-    check("catalogue down: the whole folder is read instead, with a warning, and the same buildings come back",
-          {r["id"] for r in rows3} == exp_touch and any(lvl == "warning" for lvl, _ in logs3), logs3)
+    def failure(reader):
+        try:
+            read_all(reader)
+        except overture.ReadError as exc:
+            return str(exc)
+        return ""
+    s3.requests.clear()
+    msg = failure(mk(s3, stac_root=s3.stac + "/nowhere"))
+    check("catalogue down: a clear error, and the whole folder is never scanned", "collection.json" in msg and not any(p.endswith(".parquet") for _, p, _ in s3.requests), msg)
 
     # a host that stores its catalogue compressed: GDAL gets gzip bytes it did not ask for
     cold()
@@ -232,10 +219,10 @@ with FakeS3(fixture) as s3:
     s3.gzip_files("")
     cold()
     s3.fail(404, "00001.json")
-    rows6, logs6 = read_all(mk(s3))
-    warn = [t for lvl, t in logs6 if lvl == "warning"]
-    check("a catalogue item that cannot be read: the warning names the file, the folder is read instead",
-          {r["id"] for r in rows6} == exp_touch and len(warn) == 1 and "00001.json" in warn[0], warn)
+    s3.requests.clear()
+    msg = failure(mk(s3))
+    tried = sum(1 for _, p, _ in s3.requests if p.endswith("00001.json"))
+    check("a catalogue item that cannot be read is retried, then the error names the file", "00001.json" in msg and tried >= bridge.INDEX_TRIES, (msg, tried))
     s3.fail(0)
     cold()
 
@@ -292,6 +279,7 @@ class _NoParquet:
         return None
 
 
+real_ogr = bridge.ogr
 bridge.ogr = _NoParquet
 check("no Parquet driver: available() is False", bridge.OvertureReader.available() is False)
 try:

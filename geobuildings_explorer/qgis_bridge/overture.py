@@ -6,7 +6,7 @@ GDAL talks to the network itself, not through QGIS' network manager, so the prox
 (`qgis_proxy_options`). No error handler or exception mode is switched on globally: other plugins share the same GDAL.
 
 Two things keep a slow link from looking like a hang. The files that hold the area are found through Overture's catalogue
-(STAC) and only those are opened, instead of the footers of all ~240 files. And every GDAL call runs in a helper thread while
+(STAC) and only those are opened, instead of the footers of all the files of a release. And every GDAL call runs in a helper thread while
 `read()` watches it: it notices Stop within a second and says in the log what it is waiting for.
 """
 from __future__ import annotations
@@ -18,8 +18,13 @@ import threading
 import time
 from typing import Callable, Dict, Iterator, Optional, Tuple
 
-from ..core import overture
+from qgis.core import QgsBlockingNetworkRequest, QgsFeedback
+from qgis.PyQt.QtCore import QUrl
+from qgis.PyQt.QtNetwork import QNetworkRequest
+
+from ..core import osm, overture
 from ..core.i18n import tr
+from .network import _Call, _Worker
 
 try:
     from osgeo import gdal, ogr
@@ -33,7 +38,9 @@ HTTP_OPTIONS = {"GDAL_HTTP_CONNECTTIMEOUT": "20", "GDAL_HTTP_TIMEOUT": "240", "G
 CHECK_EVERY = 500
 BATCH = 250                  # rows handed from the GDAL thread to the reader at a time
 HEARTBEAT_S = 20.0           # a log line this often while GDAL is busy and nothing arrives
-INDEX_THREADS = 12           # the catalogue is ~240 tiny files; asked in parallel
+INDEX_TRIES = 4
+INDEX_TIMEOUT_MS = 30_000
+INDEX_THREADS = 8            # the catalogue is ~240 tiny files; asked in parallel
 _INDEX = {}                  # (catalogue root, release) -> [((west, south, east, north), '/vsis3/...parquet'), ...] for the rest of the QGIS session
 
 
@@ -96,26 +103,50 @@ def _short(url: str) -> str:
     return url.split("://", 1)[-1][-70:]
 
 
-def _read_url(url: str) -> str:
-    """A small text file over HTTP(S) through GDAL (so it uses the same proxy and time limits as the data).
-    A host that stores its JSON compressed sends it compressed even though GDAL did not ask for that: the gzip header is recognised."""
-    path = "/vsicurl/" + url
-    st = gdal.VSIStatL(path, gdal.VSI_STAT_SIZE_FLAG)
-    f = gdal.VSIFOpenL(path, "rb") if st is not None else None
-    if f is None:
-        raise overture.ReadError("%s: %s" % (_short(url), gdal.GetLastErrorMsg() or tr("لا يوجد ردّ")))
+def _get_once(url: str, call) -> str:
+    """One GET through QGIS' own network stack (its proxy and certificates, and compressed answers unpacked), like a browser."""
+    request = QNetworkRequest(QUrl(url))
+    request.setRawHeader(b"User-Agent", osm.USER_AGENT.encode("ascii", "ignore"))
+    # the index is already kept in memory; QGIS' shared cache must neither answer for a new release nor hold these files
+    request.setAttribute(QNetworkRequest.Attribute.CacheLoadControlAttribute, QNetworkRequest.CacheLoadControl.AlwaysNetwork)
+    request.setAttribute(QNetworkRequest.Attribute.CacheSaveControlAttribute, False)
+    if hasattr(request, "setTransferTimeout"):
+        request.setTransferTimeout(INDEX_TIMEOUT_MS)
+    net, feedback = QgsBlockingNetworkRequest(), QgsFeedback()
+    with call.lock:
+        if call.stopped.is_set():
+            raise _Stopped()
+        call.active.add(feedback)
     try:
-        data = bytes(gdal.VSIFReadL(1, st.size, f) or b"") if st.size else b""
+        code = net.get(request, True, feedback)        # True: ask the server, do not answer from the cache
     finally:
-        gdal.VSIFCloseL(f)
+        with call.lock:
+            call.active.discard(feedback)
+    if call.stopped.is_set():
+        raise _Stopped()
+    status = net.reply().attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+    if code != QgsBlockingNetworkRequest.ErrorCode.NoError or not status:
+        raise overture.ReadError("%s: %s" % (_short(url), "HTTP %d" % int(status) if status and int(status) != 200 else net.errorMessage() or tr("لا يوجد ردّ")))
+    data = bytes(net.reply().content())
     if not data:
-        raise overture.ReadError("%s: %s" % (_short(url), gdal.GetLastErrorMsg() or tr("ردّ فارغ")))
+        raise overture.ReadError("%s: %s" % (_short(url), tr("ردّ فارغ")))
     try:
         if data[:2] == b"\x1f\x8b":
             data = gzip.decompress(data)
         return data.decode("utf-8")
     except (OSError, EOFError, ValueError) as exc:
         raise overture.ReadError("%s: %s" % (_short(url), exc))
+
+
+def _read_url(url: str, call) -> str:
+    """`_get_once` repeated: among hundreds of small requests on a weak link, one failing once is normal."""
+    for attempt in range(1, INDEX_TRIES):
+        try:
+            return _get_once(url, call)
+        except overture.ReadError:
+            if call.stopped.wait(attempt):
+                raise _Stopped()
+    return _get_once(url, call)
 
 
 def _listing():
@@ -244,73 +275,85 @@ class OvertureReader:
             put("log", "warning", tr("Overture: تعذّرت قراءة قائمة الإصدارات، سأستخدم الإصدار %s.") % release)
         put("log", "info", tr("Overture: قراءة الإصدار %s.") % release)
         files = self._files(release, bbox, put, stop, state)
-        if files is None:                                  # no catalogue: the whole folder as one layer (slow, but it works)
-            self._read(overture.dataset_path(release), bbox, put, stop, state, tr("قراءة المباني"), True)
-            return
         if not files:
             put("log", "warning", tr("Overture: لا يوجد في Overture ملف يغطي هذه المنطقة."))
             return
         for n, path in enumerate(files, 1):
-            self._read(path, bbox, put, stop, state, tr("قراءة المباني من الملف %d من %d") % (n, len(files)), False)
+            self._read(path, bbox, put, stop, state, tr("قراءة المباني من الملف %d من %d") % (n, len(files)))
 
     def _files(self, release, bbox, put, stop, state):
-        """The Parquet files (/vsis3/...) whose area touches `bbox`; None when the catalogue cannot be read."""
+        """The Parquet files (/vsis3/...) whose area touches `bbox`. Without the catalogue the read fails: opening every file
+        of the release instead takes far longer than anyone waits."""
         key = (self.stac_root, release)
         index = _INDEX.get(key)
         if index is None:
             state["step"] = tr("قراءة فهرس ملفات Overture")
             began = time.monotonic()
             try:
-                index = self._index(release, stop)
-            except _Stopped:
-                raise
-            except (overture.ReadError, ValueError, RuntimeError, OSError) as exc:
-                put("log", "warning", tr("Overture: تعذّرت قراءة فهرس الملفات (%s)، سأقرأ المجلد كله وهذا أبطأ بكثير.") % (str(exc) or type(exc).__name__)[:180])
-                return None
+                index = self._index(release, stop, state)
+            except overture.ReadError as exc:
+                raise overture.ReadError(tr("فهرس الملفات: %s") % str(exc)[:150])
             _INDEX[key] = index
             put("log", "info", tr("Overture: قُرئ فهرس %d ملفاً في %d ثانية.") % (len(index), round(time.monotonic() - began)))
         chosen = [path for box, path in index if overture.intersects(box, bbox)]
         put("log", "info", tr("Overture: منطقتك داخل %d من %d ملفاً، وسأقرأ هذه فقط.") % (len(chosen), len(index)))
         return chosen
 
-    def _index(self, release, stop):
+    def _index(self, release, stop, state):
+        """Reads the catalogue in Qt threads (request time limits need them); Stop cancels every request in flight."""
         base = overture.stac_collection_url(release, self.stac_root)
-        try:
-            urls = overture.item_urls(_read_url(base), base)
-        except ValueError as exc:
-            raise overture.ReadError("%s: %s" % (_short(base), exc))
-        if not urls:
-            raise overture.ReadError("%s: %s" % (_short(base), tr("الفهرس لا يضم ملفات")))
-        todo, found, failed = queue.Queue(), {}, []
-        for i, url in enumerate(urls):
-            todo.put((i, url))
+        call, todo, found, failed = _Call(), queue.Queue(), {}, []
+        urls = []
 
-        def run():
-            while not stop.is_set() and not failed:
+        def collection():
+            try:
+                urls.extend(overture.item_urls(_read_url(base, call), base))
+                if not urls:
+                    failed.append(overture.ReadError("%s: %s" % (_short(base), tr("الفهرس لا يضم ملفات"))))
+            except _Stopped:
+                pass
+            except Exception as exc:                      # noqa: BLE001 - handed to the reader below
+                failed.append(exc if isinstance(exc, overture.ReadError) else overture.ReadError("%s: %s" % (_short(base), exc)))
+
+        def items():
+            while not call.stopped.is_set() and not failed:
                 try:
                     i, url = todo.get_nowait()
                 except queue.Empty:
                     return
                 try:
-                    found[i] = overture.parse_item(_read_url(url), release)
-                except overture.ReadError as exc:
-                    failed.append(exc)
-                except (ValueError, RuntimeError, OSError) as exc:
-                    failed.append(overture.ReadError("%s: %s" % (_short(url), exc)))
+                    found[i] = overture.parse_item(_read_url(url, call), release)
+                    state["step"] = tr("قراءة فهرس ملفات Overture (%d من %d)") % (len(found), len(urls))
+                except _Stopped:
+                    return
+                except Exception as exc:                  # noqa: BLE001 - handed to the reader below
+                    failed.append(exc if isinstance(exc, overture.ReadError) else overture.ReadError("%s: %s" % (_short(url), exc)))
 
-        threads = [threading.Thread(target=run, daemon=True, name="overture-index") for _ in range(min(INDEX_THREADS, len(urls)))]
-        for t in threads:
-            t.start()
-        while any(t.is_alive() for t in threads):
-            if stop.is_set():
-                raise _Stopped()
-            threads[0].join(0.2)
-        if failed:
-            raise failed[0]
+        def run(fn, count):
+            threads = [_Worker(fn) for _ in range(count)]
+            for t in threads:
+                t.start()
+            try:
+                for t in threads:
+                    while not t.wait(200):
+                        if stop.is_set():
+                            raise _Stopped()
+            finally:                                      # a QThread must never be dropped while it runs
+                if stop.is_set():
+                    call.stop()
+                for t in threads:
+                    t.wait()
+            if failed:
+                raise failed[0]
+
+        run(collection, 1)
+        for i, url in enumerate(urls):
+            todo.put((i, url))
+        run(items, min(INDEX_THREADS, len(urls)))
         return [found[i] for i in range(len(urls))]
 
-    def _read(self, path, bbox, put, stop, state, step, whole_folder) -> None:
-        """Opens one Parquet file (or, with `whole_folder`, the folder of all of them) and hands over the rows inside `bbox`."""
+    def _read(self, path, bbox, put, stop, state, step) -> None:
+        """Opens one Parquet file and hands over the rows inside `bbox`."""
         state["step"] = step
         gdal.ErrorReset()
         try:
@@ -319,10 +362,6 @@ class OvertureReader:
         except RuntimeError as exc:                        # GDAL with exceptions switched on (by another plugin, or GDAL 4)
             raise overture.ReadError(str(exc))
         if layer is None:
-            driver = ogr.GetDriverByName("Parquet")
-            if whole_folder and driver is not None and driver.GetMetadataItem("ARROW_DATASET") != "YES":      # the real cause, when that is what is missing
-                raise overture.Unavailable(tr("مشغّل Parquet في GDAL داخل QGIS لا يقرأ مجلداً كاملاً من الملفات (Arrow Dataset)، وهذا لازم لبيانات Overture. "
-                                              "استخدم نسخة QGIS تدعمه أو المصادر الأخرى."))
             raise overture.ReadError(gdal.GetLastErrorMsg() or tr("تعذّر فتح بيانات Overture"))
         try:
             batch = []

@@ -127,6 +127,7 @@ def build(root: str, counts=(620, 410, 300)) -> dict:
     write_file(os.path.join(root, BUCKET, "release", OLDER, "theme=buildings", "type=building", "part-00000-fixture-c000.zstd.parquet"),
                rows_for("damanhour", AREAS["damanhour"], 50, seed=99))
     write_stac(root)
+    write_stac(root, "2026-11-19.0")
     return written
 
 
