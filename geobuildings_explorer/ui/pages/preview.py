@@ -27,12 +27,14 @@ class PreviewPage(Page):
         self.map = FootprintMap(seed=7)
         self.map.setMinimumHeight(400)
         self.src_checks = {}
+        self._src_on = {}
         for kind in ("microsoft", "google", "osm", "overture"):
             cb = CheckBox(SHORT_NAME[kind], True)
             cb.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             cb.toggled.connect(lambda on, k=kind: self.map.set_options(**{k: on}))
             bl.addWidget(cb)
             self.src_checks[kind] = cb
+            self._src_on[kind] = True
         bl.addStretch(1)
         for text, flag, on in ((tr("تلوين حسب المصدر"), "color_by_source", True), (tr("حدود المنطقة"), "show_area", True), (tr("الشبكة"), "show_grid", True)):
             cb = CheckBox(text, on)
@@ -108,8 +110,9 @@ class PreviewPage(Page):
         for kind, cb in self.src_checks.items():
             on = s.enabled[kind] and (s.sample or kind in data.AVAILABLE_SOURCES)
             cb.setEnabled(on)
-            if not on:
+            if on != self._src_on[kind]:      # a source was switched on or off: its box and its buildings follow it
+                self._src_on[kind] = on
                 cb.blockSignals(True)
-                cb.setChecked(False)
+                cb.setChecked(on)
                 cb.blockSignals(False)
-                self.map.set_options(**{kind: False})
+                self.map.set_options(**{kind: on})
