@@ -19,6 +19,7 @@ DEFAULT_SETTINGS = {
     "layer_name": "Buildings",
     "f_area": True, "f_perimeter": True, "f_conf": True, "f_source": True,
     "f_height": False, "f_tags": False,
+    "v3_floor_h": 3.0, "v3_default_h": 9, "v3_style": 0, "v3_mark": False,
 }
 
 

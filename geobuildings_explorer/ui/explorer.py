@@ -25,6 +25,7 @@ from .pages.processing import ProcessingPage
 from .pages.settings import SettingsPage
 from .pages.sources import SourcesPage
 from .pages.statistics import StatisticsPage
+from .pages.view3d import View3DPage
 from .theme import C, RES_DIR, build_qss, font, icon, icon_pixmap, load_fonts
 from .widgets import BarProgress, IconBadge, NavButton, Toast, chip, hbox, label, set_chip, vbox
 from ..core.i18n import tr
@@ -39,6 +40,7 @@ NAV = (
     ("statistics", "barchart", "إحصائيات المباني المستخرجة", "ملخص كمّي لعدد المباني ومساحاتها وتوزيعها.", StatisticsPage),
     ("preview", "eye", "معاينة النتائج", "راجع البصمات المستخرجة على الخريطة وفي جدول الخصائص.", PreviewPage),
     ("export", "export", "تصدير البيانات", "اختر صيغة الإخراج والوجهة ثم صدّر النتائج.", ExportPage),
+    ("view3d", "building", "العرض ثلاثي الأبعاد", "حوّل المباني المستخرجة إلى نموذج كتلي ملوّن داخل QGIS (اختياري).", View3DPage),
 )
 
 

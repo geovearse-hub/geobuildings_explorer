@@ -1,0 +1,77 @@
+"""3D model on real headless QGIS: heights, layer, 3D renderer and the page button.
+Usage: python tests/qgis_view3d_test.py OUT_DIR"""
+import os, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+from qgis_smoke import Iface  # noqa: E402  (also starts QgsApplication)
+from qgis.core import QgsCoordinateReferenceSystem, QgsProject
+
+from geobuildings_explorer.core import view3d
+from geobuildings_explorer.core.aoi import Aoi
+from geobuildings_explorer.core.stats import Building, ResultSet
+from geobuildings_explorer.qgis_bridge import view3d as bridge
+import geobuildings_explorer as pkg
+
+OUT = sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp()
+os.makedirs(OUT, exist_ok=True)
+ok = []
+
+
+def check(name, cond, extra=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else "  -> %r" % (extra,)))
+
+
+check("height: recorded wins", view3d.height_of(14.5, 2, 3.0, 9) == (14.5, "data"))
+check("height: floors", view3d.height_of(None, 4, 3.0, 9) == (12.0, "floors"))
+check("height: default", view3d.height_of(None, None, 3.0, 9) == (9.0, "default"))
+check("height: nonsense ignored", view3d.height_of(-1, 5000, 3.0, 9) == (9.0, "default"))
+
+
+def building(i, x, y, src, h=None, lv=None):
+    ring = [(x, y), (x + .00018, y), (x + .00018, y + .00014), (x, y + .00014)]
+    return Building("b%d" % i, src, [[ring]], "مبنى", 270.0, 66.0, (x + .00009, y + .00007), levels=lv, height_m=h)
+
+
+blds = []
+for i in range(120):
+    x, y = 30.465 + (i % 12) * .00028, 31.035 + (i // 12) * .00022
+    src = ("OSM", "Overture", "Microsoft", "Google")[i % 4]
+    blds.append(building(i, x, y, src, h=(4 + i % 9 * 3.0) if i % 3 == 0 else None, lv=(1 + i % 5) if i % 3 == 1 else None))
+result = ResultSet(Aoi.from_bbox(31.03, 30.46, 31.04, 30.47, "coordinates"), blds, raw_count=120)
+
+check("UTM of Damanhour", bridge.utm_epsg(30.47, 31.03) == 32636)
+check("3D module present", bridge.available())
+project = QgsProject.instance()
+project.setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+iface = Iface()
+path = os.path.join(OUT, "Buildings.gpkg")
+for n, key in enumerate(view3d.STYLE_KEYS):
+    info = bridge.build(iface, result, path, 3.0, 9, key, mark_estimated=bool(n % 2))
+    layer = info["layer"]
+    rows = view3d.classes(key, bool(n % 2))
+    rules = layer.renderer3D().rootRule().children()
+    check("%s: 120 features, walls+roof per class" % key, layer.featureCount() == 120 and len(rules) == 2 * len(rows), (layer.featureCount(), len(rules)))
+    # every building falls in exactly one class
+    hits = {f["id"]: 0 for f in layer.getFeatures()}
+    for _k, expr, _w, _r in rows:
+        feats = layer.getFeatures(expr) if expr else layer.getFeatures()
+        for f in feats:
+            hits[f["id"]] += 1
+    check("%s: one class per building" % key, set(hits.values()) == {1}, set(hits.values()))
+check("rerun keeps one layer", len(project.mapLayers()) == 1, len(project.mapLayers()))
+check("layer is metric", layer.crs().authid() == "EPSG:32636")
+check("geographic project switched and reported", project.crs().authid() == "EPSG:32636")
+check("model file name", info["path"].endswith("Buildings_3D.gpkg"), info["path"])
+srcs = sorted({f["h_src"] for f in layer.getFeatures()})
+check("height sources recorded", srcs == ["data", "default", "floors"], srcs)
+info = bridge.build(iface, result, path, 3.0, 9, "brick", False)
+check("second run keeps metric CRS untouched", info["crs_changed"] is None)
+
+plugin = pkg.classFactory(iface); plugin.initGui(); plugin.run()
+win = plugin.window; win.go("view3d")
+win.pages["view3d"].create()
+check("no result -> toast", "لا " in win.toast_widget._text.text() or win.toast_widget._text.text() != "")
+print("%d/%d passed" % (sum(ok), len(ok)))
+

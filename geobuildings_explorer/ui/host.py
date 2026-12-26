@@ -48,6 +48,10 @@ class Host:
     def export_result(self, result, fmt, path, layer_name, epsg, settings, add_to_map):
         return None, tr("التصدير يعمل داخل QGIS فقط.")
 
+    def build_3d(self, result, settings):
+        """Returns (info, error_text); info has path, crs_changed and opened."""
+        return None, tr("العرض ثلاثي الأبعاد يعمل داخل QGIS فقط.")
+
     def locale_name(self) -> str:
         """The language the host application runs in, such as 'ar_EG'; empty means the system language."""
         return ""

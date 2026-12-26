@@ -1,0 +1,147 @@
+"""Builds the 3D block model in QGIS: a GeoPackage layer with a height per building, a 3D style and a 3D map view."""
+from __future__ import annotations
+
+import os
+
+from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsFillSymbol,
+                       QgsGeometry, QgsProject, QgsProperty, QgsPropertyCollection, QgsRuleBasedRenderer,
+                       QgsVectorFileWriter, QgsVectorLayer)
+from qgis.PyQt.QtGui import QColor
+
+from ..core import view3d
+from ..core.i18n import tr
+from . import writer
+
+try:  # some QGIS builds ship without the 3D module
+    from qgis import _3d
+except ImportError:  # pragma: no cover
+    _3d = None
+
+WALLS, ROOF = 1, 2
+VIEW_NAME = "GeoBuildings 3D"
+
+
+def available() -> bool:
+    return _3d is not None
+
+
+def utm_epsg(lon: float, lat: float) -> int:
+    """Metric CRS around a point, so that heights and footprints share one unit."""
+    zone = min(60, max(1, int((lon + 180) // 6) + 1))
+    return (32600 if lat >= 0 else 32700) + zone
+
+
+def model_path(output_path: str) -> str:
+    base = os.path.splitext(os.path.expanduser(output_path.strip()))[0] or os.path.expanduser("~/GeoBuildings/Buildings")
+    return base + "_3D.gpkg"
+
+
+def write_model(result, path: str, floor_h: float, default_h: float) -> QgsVectorLayer:
+    """Writes the footprints in UTM with h_m (metres) and h_src (data / floors / default) and returns the layer."""
+    lon, lat = result.buildings[0].centroid
+    crs = QgsCoordinateReferenceSystem.fromEpsgId(utm_epsg(lon, lat))
+    xform = QgsCoordinateTransform(QgsCoordinateReferenceSystem.fromEpsgId(4326), crs, QgsProject.instance().transformContext())
+    fields = writer.QgsFields()
+    for name, kind in (("id", "s"), ("source", "s"), ("h_m", "d"), ("h_src", "s")):
+        fields.append(writer._field(name, kind))
+    folder = os.path.dirname(path)
+    try:
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+    except OSError as exc:
+        raise writer.WriteError(tr("تعذّر إنشاء المجلد: %s") % exc)
+    writer.remove_stale_layers(path, "Buildings_3D")
+    options = QgsVectorFileWriter.SaveVectorOptions()
+    options.driverName, options.layerName, options.fileEncoding = "GPKG", "Buildings_3D", "UTF-8"
+    multi = writer._enum(Qgis, ("WkbType", "MultiPolygon"), "MultiPolygon")
+    out = QgsVectorFileWriter.create(path, fields, multi, crs, QgsProject.instance().transformContext(), options)
+    if out.hasError() != QgsVectorFileWriter.WriterError.NoError:
+        raise writer.WriteError(tr("تعذّر إنشاء الملف. تأكد أن المسار قابل للكتابة وأن الملف غير مفتوح في برنامج آخر. %s") % out.errorMessage())
+    for b in result.buildings:
+        feature = QgsFeature(fields)
+        h, src = view3d.height_of(b.height_m, b.levels, floor_h, default_h)
+        feature.setAttributes([b.id, b.source, round(h, 2), src])
+        geometry = QgsGeometry.fromWkt(writer._wkt(b))
+        geometry.transform(xform)
+        feature.setGeometry(geometry)
+        if not out.addFeature(feature):
+            raise writer.WriteError(tr("فشلت كتابة أحد المباني: %s") % out.errorMessage())
+    del out
+    return writer.make_layer(path, "gpkg", "Buildings_3D", VIEW_NAME)
+
+
+def _symbol(colour: str, face: int):
+    """An extruded polygon that shows only the walls or only the roof, so each takes its own material."""
+    symbol = _3d.QgsPolygon3DSymbol()
+    material = _3d.QgsPhongMaterialSettings()
+    base = QColor(colour)
+    material.setDiffuse(base)
+    material.setAmbient(base.darker(180))
+    material.setSpecular(QColor("#202020"))
+    if hasattr(symbol, "setMaterialSettings"):
+        symbol.setMaterialSettings(material)
+    else:  # QGIS older than 3.36
+        symbol.setMaterial(material)
+    if hasattr(symbol, "setExtrusionFaces"):       # QGIS 4
+        symbol.setExtrusionFaces(Qgis.ExtrusionFace.Walls if face == WALLS else Qgis.ExtrusionFace.Roof)
+    else:
+        symbol.setRenderedFacade(face)
+    if face == ROOF:
+        symbol.setEdgesEnabled(True)
+        symbol.setEdgeColor(base.darker(220))
+    scoped = getattr(_3d.QgsPolygon3DSymbol, "Property", None)
+    key = getattr(scoped, "ExtrusionHeight", None) if scoped else None
+    if key is None:
+        key = _3d.QgsPolygon3DSymbol.PropertyExtrusionHeight
+    properties = QgsPropertyCollection()
+    properties.setProperty(key, QgsProperty.fromExpression('"h_m"'))
+    symbol.setDataDefinedProperties(properties)
+    return symbol
+
+
+def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool) -> None:
+    rows = view3d.classes(style_key, mark_estimated)
+    root2d = QgsRuleBasedRenderer.Rule(None)
+    root3d = _3d.QgsRuleBased3DRenderer.Rule(None)
+    for key, expression, wall, roof in rows:
+        fill = QgsFillSymbol.createSimple({"color": roof, "outline_color": wall, "outline_width": "0.2"})
+        root2d.appendChild(QgsRuleBasedRenderer.Rule(fill, 0, 0, expression or "", key))
+        for face, colour in ((WALLS, wall), (ROOF, roof)):
+            rule = _3d.QgsRuleBased3DRenderer.Rule(_symbol(colour, face), expression or "")
+            rule.setDescription(key)
+            root3d.appendChild(rule)
+    layer.setRenderer(QgsRuleBasedRenderer(root2d))
+    renderer = _3d.QgsRuleBased3DRenderer(root3d)
+    renderer.setLayer(layer)
+    layer.setRenderer3D(renderer)
+    layer.triggerRepaint()
+
+
+def open_view(iface) -> bool:
+    """Opens (or reuses) a 3D map view. False when this QGIS cannot do it from a plugin."""
+    if iface is None or not hasattr(iface, "createNewMapCanvas3D"):
+        return False
+    for canvas in iface.mapCanvases3D() if hasattr(iface, "mapCanvases3D") else []:
+        if canvas.objectName() == VIEW_NAME:
+            return True
+    return iface.createNewMapCanvas3D(VIEW_NAME) is not None
+
+
+def build(iface, result, output_path: str, floor_h: float, default_h: float, style_key: str, mark_estimated: bool) -> dict:
+    if not available():
+        raise writer.WriteError(tr("نسخة QGIS هذه لا تحتوي على مكوّن العرض ثلاثي الأبعاد."))
+    layer = write_model(result, model_path(output_path), floor_h, default_h)
+    style(layer, style_key, mark_estimated)
+    project = QgsProject.instance()
+    project.addMapLayer(layer)
+    changed = None
+    if not project.crs().isValid() or project.crs().isGeographic():     # the 3D view needs metres
+        project.setCrs(layer.crs())
+        changed = layer.crs().authid()
+    if iface is not None:
+        canvas = iface.mapCanvas()
+        target = QgsCoordinateTransform(layer.crs(), canvas.mapSettings().destinationCrs(), project).transformBoundingBox(layer.extent())
+        target.scale(1.1)
+        canvas.setExtent(target)
+        canvas.refresh()
+    return {"path": layer.source().split("|")[0], "layer": layer, "crs_changed": changed, "opened": open_view(iface)}

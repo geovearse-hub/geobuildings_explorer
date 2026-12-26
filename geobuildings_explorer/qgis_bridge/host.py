@@ -7,9 +7,10 @@ from qgis.PyQt.QtCore import QTimer
 
 from ..core import terms
 from ..core.job import JobState
+from ..core.view3d import STYLE_KEYS
 from ..ui.host import Host
 from .geometry import POLYGON, WGS84, aoi_from_extent, aoi_from_geometry, transform
-from . import writer
+from . import view3d, writer
 from .pipeline import ExtractionController
 from .tools import PolygonTool, RectangleTool, style_band
 from ..core.i18n import tr
@@ -162,6 +163,13 @@ class QgisHost(Host):
             if add_to_map:
                 writer.add_to_project(self.iface, final, fmt, layer_name, layer_name or "Buildings")
             return final, None
+        except writer.WriteError as exc:
+            return None, str(exc)
+
+    def build_3d(self, result, settings):
+        try:
+            return view3d.build(self.iface, result, settings["output_path"], settings["v3_floor_h"], settings["v3_default_h"],
+                                STYLE_KEYS[settings["v3_style"]], settings["v3_mark"]), None
         except writer.WriteError as exc:
             return None, str(exc)
 

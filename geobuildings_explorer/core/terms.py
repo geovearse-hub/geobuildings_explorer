@@ -4,7 +4,7 @@ Texts are read as attributes (``terms.JOB_DONE``) and translated when read, so a
 """
 from .i18n import tr
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 APP_NAME = "GeoBuildings Explorer"
 DEVELOPER_NAME = "Khaled El Serafy"
 DEVELOPER_URL = "https://www.linkedin.com/in/khaled-elserafy-4317b22a4/"

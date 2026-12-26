@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+- Optional 3D view page: block model in the QGIS 3D map view from recorded heights, floor counts or a default.
+- Brick, white, night, by-height and by-source styles; guessed heights can be greyed out.
+- The model is saved as `<output>_3D.gpkg`.
+
 ## 0.7.0
 - New source: **Overture Maps Buildings**. It merges OpenStreetMap, Esri Community Maps and machine-learning footprints (Microsoft, Google and others) into one de-duplicated layer, with building height and floor count where known and a stable ID per building. Only the area you choose is read, straight from the public GeoParquet files of the newest release (found automatically), through the GDAL that ships with QGIS. It needs GDAL 3.10 or newer built with the Parquet driver; when this QGIS cannot do that, the source says so in plain words and the other sources keep working.
 - Overture is read from the one or two data files that cover your area, found through Overture's own file catalogue, instead of opening all ~300 files of the release. The catalogue is read through QGIS' own network stack (as a browser does), and each small file is retried up to four times. If it still cannot be read, Overture stops with a message naming the file and the reason instead of scanning the whole release; the other sources are unaffected. Stop now answers within a second at any stage, the log says every 20 seconds which step it is waiting for, and a connection that sends nothing for 30 seconds is dropped and retried.

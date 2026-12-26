@@ -1,0 +1,95 @@
+"""Optional page: turns the extracted footprints into a 3D block model inside QGIS."""
+from __future__ import annotations
+
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtWidgets import QComboBox, QPushButton
+
+from ...core import terms, view3d
+from ...core.data import fmt_int
+from ..theme import C, icon
+from ..widgets import SectionCard, SettingRow, SliderRow, Switch, hbox, label
+from .base import Page, fact
+from ...core.i18n import tr
+
+STYLE_NAMES = ("طوب وخرسانة", "أبيض كلاسيكي", "ليلي", "حسب الارتفاع", "حسب المصدر")    # order of view3d.STYLE_KEYS
+
+
+class View3DPage(Page):
+    def build(self):
+        row = hbox(spacing=16)
+
+        heights = SectionCard(tr("الارتفاعات"), "sliders", tr("الارتفاع المسجّل أولاً، ثم عدد الأدوار، ثم القيمة الافتراضية"), C.TEAL)
+        self.floor_h = SliderRow(tr("ارتفاع الدور الواحد"), tr("يُستخدم عندما يُعرف عدد الأدوار فقط."), 2.5, 5.0, 0.1,
+                                 self.session.settings["v3_floor_h"], lambda v: tr("%.1f م") % v)
+        self.default_h = SliderRow(tr("ارتفاع المبنى المجهول"), tr("للمباني التي لا تحمل ارتفاعاً ولا عدد أدوار."), 3, 30, 1,
+                                   self.session.settings["v3_default_h"], lambda v: tr("%d م") % v)
+        self.floor_h.valueChanged.connect(lambda v: self.session.set_setting("v3_floor_h", v))
+        self.default_h.valueChanged.connect(lambda v: self.session.set_setting("v3_default_h", v))
+        heights.body.addWidget(self.floor_h)
+        heights.body.addWidget(self.default_h)
+        row.addWidget(heights, 1)
+
+        look = SectionCard(tr("الخامة والألوان"), "layers", tr("لون مستقل للحوائط وللسطح"), C.GOOGLE)
+        self.style_box = QComboBox()
+        self.style_box.addItems([tr(x) for x in STYLE_NAMES])
+        self.style_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.style_box.setCurrentIndex(self.session.settings["v3_style"])
+        self.style_box.currentIndexChanged.connect(lambda i: self.session.set_setting("v3_style", i))
+        look.body.addWidget(self.style_box)
+        self.mark = Switch(self.session.settings["v3_mark"])
+        self.mark.toggled.connect(lambda on: self.session.set_setting("v3_mark", on))
+        look.body.addWidget(SettingRow(tr("تمييز الارتفاعات المقدَّرة"), tr("تظهر بالرمادي المباني التي لا يُعرف ارتفاعها."), self.mark))
+        row.addWidget(look, 1)
+        self.root.addLayout(row)
+
+        summary = SectionCard(tr("مصدر الارتفاعات في نتيجتك"), "building", None, C.MICROSOFT)
+        facts = hbox(spacing=12)
+        self.facts = {}
+        for key, caption in ((view3d.DATA, tr("ارتفاع مسجّل")), (view3d.FLOORS, tr("من عدد الأدوار")), (view3d.DEFAULT, tr("قيمة افتراضية"))):
+            box, value = fact(caption, "—")
+            self.facts[key] = value
+            facts.addWidget(box)
+        summary.body.addLayout(facts)
+        summary.body.addWidget(label(tr("النموذج كتلي تمثيلي: لا يعرض شكل السقف ولا واجهات المباني الحقيقية، والقيم الافتراضية تقدير وليست قياساً."), "small", wrap=True))
+        self.button = QPushButton(tr("أنشئ العرض ثلاثي الأبعاد"))
+        self.button.setObjectName("Primary")
+        self.button.setIcon(icon("building", C.INK, 18))
+        self.button.setMinimumHeight(48)
+        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.button.clicked.connect(lambda _=False: self.create())
+        summary.body.addWidget(self.button)
+        self.root.addWidget(summary)
+
+    def create(self):
+        if not self.host.available:
+            self.notify(tr("العرض ثلاثي الأبعاد يعمل داخل QGIS فقط."), "info")
+            return
+        result = self.session.job.result
+        if result is None or not result.total:
+            self.notify(terms.NO_RESULTS, "warning")
+            return
+        info, error = self.host.build_3d(result, dict(self.session.settings))
+        if error:
+            self.notify(error, "error")
+            return
+        text = tr("أُضيف النموذج ثلاثي الأبعاد إلى المشروع.") if info["opened"] else \
+            tr("أُضيفت الطبقة. افتح: View ثم 3D Map Views ثم New 3D Map View.")
+        if info["crs_changed"]:
+            text += " " + tr("وغُيّر نظام إحداثيات المشروع إلى %s لأن العرض ثلاثي الأبعاد يحتاج الأمتار.") % info["crs_changed"]
+        self.notify(text, "success")
+
+    def on_changed(self, key):
+        if key == "settings":
+            s = self.session.settings
+            self.floor_h.set_value(s["v3_floor_h"])
+            self.default_h.set_value(s["v3_default_h"])
+            self.style_box.setCurrentIndex(s["v3_style"])
+            self.mark.set_checked_silent(s["v3_mark"])
+        super().on_changed(key)
+
+    def refresh(self):
+        result = None if self.session.sample else self.session.job.result
+        s = self.session.settings
+        counts = view3d.height_counts(result.buildings, s["v3_floor_h"], s["v3_default_h"]) if result else None
+        for key, value in self.facts.items():
+            value.setText(fmt_int(counts[key]) if counts else "—")
