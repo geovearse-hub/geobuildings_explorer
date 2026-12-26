@@ -119,6 +119,64 @@ for level, shadows, occlusion, size in ((0, "0", "0", "1024"), (1, "1", "0", "20
 low = bridge.build(iface, result, path, 3.0, 9, "real_mixed", False, quality=0)["layer"]
 check("low level uses no textures", all(not hasattr(r.symbol().materialSettings(), "diffuseTexturePath")
                                         for r in low.renderer3D().rootRule().children()))
+# --- camera tour and video, with a stand-in view and a drawn picture instead of a screen grab
+import struct
+from qgis.core import QgsVector3D
+from qgis.PyQt.QtCore import QEventLoop, QTimer
+from qgis.PyQt.QtGui import QColor, QImage, QPainter
+from geobuildings_explorer.core import tour as tour_core
+from geobuildings_explorer.qgis_bridge.tour import Tour, is_blank
+
+for preset in tour_core.PRESETS:
+    a, b = tour_core.pose(preset, 0), tour_core.pose(preset, 1)
+    steps = [tour_core.pose(preset, i / 480) for i in range(481)]
+    jump = max(abs(x[2] - y[2]) for x, y in zip(steps, steps[1:]))
+    check("%s: smooth path, camera above ground" % preset, jump < 2.5 and all(p[0] > 0 and 0 <= p[1] < 80 for p in steps) and a != b)
+
+moves = []
+
+
+class Controller:
+    def setLookingAtPoint(self, *pose):
+        moves.append(pose)
+
+
+class Canvas:
+    def cameraController(self):
+        return Controller()
+
+
+def picture(_canvas):
+    image = QImage(641, 361, QImage.Format.Format_RGB32)
+    image.fill(QColor("#203050"))
+    p = QPainter(image)
+    p.fillRect(50 + len(moves), 50, 120, 90, QColor("#d0a060"))
+    p.end()
+    return image
+
+
+def run(grab, path):
+    done = []
+    loop = QEventLoop()
+    t = Tour(Canvas(), QgsVector3D(1, 2, 3), 500.0, "cinematic", 1, path, ("دمنهور", "120 مبنى", "GeoBuildings Explorer"),
+             lambda p, e: (done.append((p, e)), loop.quit()), grab=grab, settle_ms=1, warmup_ms=1)
+    t.start()
+    QTimer.singleShot(20000, loop.quit)
+    loop.exec()
+    return done
+
+
+video = os.path.join(OUT, "tour.avi")
+done = run(picture, video)
+data = open(video, "rb").read()
+check("video saved once, 24 frames for one second", done == [(video, None)] and data[:4] == b"RIFF" and data[8:12] == b"AVI "
+      and struct.unpack("<I", data[4:8])[0] == len(data) - 8 and data.count(b"00dc") == 48, (done, data.count(b"00dc")))
+check("camera moved every frame", len(moves) == 24 and len({m[3] for m in moves}) > 10, len(moves))
+blank = QImage(200, 200, QImage.Format.Format_RGB32)
+blank.fill(QColor("black"))
+moves.clear()
+done = run(lambda _c: blank, os.path.join(OUT, "blank.avi"))
+check("a blank capture is refused with a message", is_blank(blank) and done and done[0][0] is None and done[0][1], done)
 plugin = pkg.classFactory(iface); plugin.initGui(); plugin.run()
 win = plugin.window; win.go("view3d")
 win.pages["view3d"].create()

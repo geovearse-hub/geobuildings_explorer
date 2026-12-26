@@ -1,6 +1,8 @@
 """Real Host: connects the interface to QGIS (canvas tools, project layers, rubber band)."""
 from __future__ import annotations
 
+import os
+
 from qgis.core import QgsGeometry, QgsNetworkAccessManager, QgsProject, QgsSettings, QgsVectorLayer
 from qgis.gui import QgsRubberBand
 from qgis.PyQt.QtCore import QTimer
@@ -12,6 +14,7 @@ from ..ui.host import Host
 from .geometry import POLYGON, WGS84, aoi_from_extent, aoi_from_geometry, transform
 from . import view3d, writer
 from .pipeline import ExtractionController
+from .tour import Tour
 from .tools import PolygonTool, RectangleTool, style_band
 from ..core.i18n import tr
 
@@ -28,6 +31,7 @@ class QgisHost(Host):
         self._previous = None
         self._band = None
         self._controller = None
+        self._model = self._tour = None
         self.fetcher = None      # tests inject fakes; None means the QGIS network stack
         self.downloader = None
         self.overture_reader = None      # tests inject a reader on a local fake bucket; None means the real, public Overture data
@@ -167,15 +171,41 @@ class QgisHost(Host):
             return None, str(exc)
 
     def build_3d(self, result, settings):
+        self.stop_tour()
         try:
-            return view3d.build(self.iface, result, settings["output_path"], settings["v3_floor_h"], settings["v3_default_h"],
+            info = view3d.build(self.iface, result, settings["output_path"], settings["v3_floor_h"], settings["v3_default_h"],
                                 STYLE_KEYS[settings["v3_style"]], settings["v3_mark"],
                                 (settings["v3_min_floors"], settings["v3_max_floors"]) if settings["v3_random"] else None,
-                                settings["v3_quality"]), None
+                                settings["v3_quality"])
+            self._model = info
+            return info, None
         except writer.WriteError as exc:
             return None, str(exc)
 
+    def start_tour(self, preset, seconds, record, titles, on_done):
+        """Plays (or records) a camera tour of the last 3D model. Returns an error text, or None when it started."""
+        if self._tour is not None and self._tour.active:
+            return tr("الجولة تعمل بالفعل.")
+        model = self._model
+        if not model or model.get("canvas") is None:
+            return tr("أنشئ العرض ثلاثي الأبعاد أولاً.")
+        try:
+            canvas = view3d.open_view(self.iface)
+            centre, reach = view3d.framing(canvas, model["layer"])
+            path = os.path.splitext(model["path"])[0] + "_tour.avi" if record else ""
+            self._tour = Tour(canvas, centre, reach, preset, seconds, path, titles, on_done)
+            self._tour.start()
+        except (RuntimeError, AttributeError):       # the view or the layer was removed meanwhile
+            self._tour = None
+            return tr("أنشئ العرض ثلاثي الأبعاد أولاً.")
+        return None
+
+    def stop_tour(self):
+        if self._tour is not None and self._tour.active:
+            self._tour.stop()
+
     def shutdown(self):
+        self.stop_tour()
         self.stop_extraction()
         self._stop_tool()
         self.clear_aoi()

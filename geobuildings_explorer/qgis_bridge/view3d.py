@@ -204,6 +204,14 @@ def apply_scene(settings, quality: int, reach_m: float) -> None:
     settings.ambientOcclusionSettingsChanged.emit()
 
 
+def framing(canvas, layer):
+    """The point to look at (3D world coordinates) and the distance that shows the whole layer."""
+    extent = layer.extent()
+    centre = extent.center()
+    point = canvas.mapSettings().mapToWorldCoordinates(QgsVector3D(centre.x(), centre.y(), 0))
+    return point, max(150.0, math.hypot(extent.width(), extent.height()) * 1.15)
+
+
 def build(iface, result, output_path: str, floor_h: float, default_h: float, style_key: str, mark_estimated: bool,
           random_range=None, quality: int = view3d.MEDIUM) -> dict:
     if not available():
@@ -230,4 +238,4 @@ def build(iface, result, output_path: str, floor_h: float, default_h: float, sty
             scene_ok = False
             QgsMessageLog.logMessage("3D lighting: %s" % exc, "GeoBuildings")
     return {"path": layer.source().split("|")[0], "layer": layer, "crs_changed": changed,
-            "opened": canvas3d is not None, "scene_ok": scene_ok}
+            "opened": canvas3d is not None, "scene_ok": scene_ok, "canvas": canvas3d}

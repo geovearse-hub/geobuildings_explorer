@@ -5,6 +5,7 @@
 - Realistic textured styles: facades with windows (red brick, render with balconies, stone, glass, or a mix) and concrete or tile roofs; original textures in `resources/textures`.
 - Brick, white, night, by-height and by-source styles; guessed heights can be greyed out.
 - Display quality: low (plain colours), medium (textures and sun shadows), high (sharper shadows and ambient occlusion).
+- Cinematic presentation: three camera tours, playable in the 3D view or recorded as a Motion-JPEG AVI (no extra software) with area name, building count and developer titles.
 - Optional random floor counts (your range) for buildings of unknown height; the same building keeps its value between runs.
 - The model is saved as `<output>_3D.gpkg`.
 

@@ -52,6 +52,13 @@ class Host:
         """Returns (info, error_text); info has path, crs_changed and opened."""
         return None, tr("العرض ثلاثي الأبعاد يعمل داخل QGIS فقط.")
 
+    def start_tour(self, preset, seconds, record, titles, on_done):
+        """Returns an error text, or None when the tour started."""
+        return tr("العرض ثلاثي الأبعاد يعمل داخل QGIS فقط.")
+
+    def stop_tour(self):
+        pass
+
     def locale_name(self) -> str:
         """The language the host application runs in, such as 'ar_EG'; empty means the system language."""
         return ""
