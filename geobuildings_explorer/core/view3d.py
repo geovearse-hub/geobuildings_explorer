@@ -12,15 +12,37 @@ BY_HEIGHT = (("low", '"h_m" <= 6', "#2f8f9e", "#57c4d4"), ("mid", '"h_m" > 6 AND
              ("high", '"h_m" > 12 AND "h_m" <= 24', "#6a56b0", "#9d88e8"), ("tower", '"h_m" > 24', "#b0475f", "#ea7590"))
 BY_SOURCE = (("OSM", '"source" = \'OSM\'', "#1b9e8f", "#35d0bd"), ("Overture", '"source" = \'Overture\'', "#6a57c4", "#9a88f0"),
              ("Microsoft", '"source" = \'Microsoft\'', "#3578c4", "#62a8f5"), ("Google", '"source" = \'Google\'', "#c08a2c", "#f2b84b"))
+# facade textures: "tex:<file in resources/textures>"
+CONCRETE, TILES = "tex:roof_concrete", "tex:roof_tiles"
+TEXTURES = {  # name: (plain colour used on the 2D map, metres covered by one tile; None means one floor height)
+    "wall_brick": ("#a8553a", None), "wall_plaster": ("#d2bc96", None), "wall_stone": ("#bfae90", None),
+    "wall_glass": ("#5b82a3", None), "roof_concrete": ("#9e9990", 4.0), "roof_tiles": ("#b05838", 3.0)}
+MIXED_SHARE = (0, 0, 0, 0, 0, 1, 1, 1, 2, 3)      # of ten buildings: five brick, three plaster, one stone, one glass
+
 STYLES = {
+    "real_mixed": (("mix_brick", '"tex" = 0', "tex:wall_brick", CONCRETE), ("mix_plaster", '"tex" = 1', "tex:wall_plaster", CONCRETE),
+                   ("mix_stone", '"tex" = 2', "tex:wall_stone", TILES), ("mix_glass", '"tex" = 3', "tex:wall_glass", CONCRETE)),
+    "real_brick": (("all", None, "tex:wall_brick", CONCRETE),),
+    "real_plaster": (("all", None, "tex:wall_plaster", CONCRETE),),
+    "real_stone": (("all", None, "tex:wall_stone", TILES),),
+    "real_glass": (("all", None, "tex:wall_glass", CONCRETE),),
     "brick": (("all", None, "#a8553a", "#b9b4aa"),),        # red brick walls under bare concrete roofs
     "white": (("all", None, "#d9dde3", "#f4f5f7"),),
     "night": (("all", None, "#17325c", "#2dd4c4"),),
     "height": BY_HEIGHT,
     "source": BY_SOURCE,
 }
-STYLE_KEYS = ("brick", "white", "night", "height", "source")
+STYLE_KEYS = ("real_mixed", "real_brick", "real_plaster", "real_stone", "real_glass", "brick", "white", "night", "height", "source")
 ESTIMATED = ("estimated", '"h_src" IN (\'default\', \'random\')', "#8a8f99", "#b8bdc6")     # grey: nothing is known about the height
+
+
+def facade_of(key: str) -> int:
+    """Which facade a building gets in the mixed style; stable for the same building."""
+    return MIXED_SHARE[hashlib.sha256(str(key).encode("utf-8")).digest()[4] % len(MIXED_SHARE)]
+
+
+def plain_colour(paint: str) -> str:
+    return TEXTURES[paint[4:]][0] if paint.startswith("tex:") else paint
 
 
 def random_floors(key: str, low: int, high: int) -> int:

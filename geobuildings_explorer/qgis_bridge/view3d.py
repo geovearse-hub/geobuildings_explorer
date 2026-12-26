@@ -19,6 +19,7 @@ except ImportError:  # pragma: no cover
 
 WALLS, ROOF = 1, 2
 VIEW_NAME = "GeoBuildings 3D"
+TEXTURE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "resources", "textures")
 
 
 def available() -> bool:
@@ -42,7 +43,7 @@ def write_model(result, path: str, floor_h: float, default_h: float, random_rang
     crs = QgsCoordinateReferenceSystem.fromEpsgId(utm_epsg(lon, lat))
     xform = QgsCoordinateTransform(QgsCoordinateReferenceSystem.fromEpsgId(4326), crs, QgsProject.instance().transformContext())
     fields = writer.QgsFields()
-    for name, kind in (("id", "s"), ("source", "s"), ("h_m", "d"), ("h_src", "s")):
+    for name, kind in (("id", "s"), ("source", "s"), ("h_m", "d"), ("h_src", "s"), ("tex", "i")):
         fields.append(writer._field(name, kind))
     folder = os.path.dirname(path)
     try:
@@ -60,7 +61,7 @@ def write_model(result, path: str, floor_h: float, default_h: float, random_rang
     for b in result.buildings:
         feature = QgsFeature(fields)
         h, src = view3d.height_of(b.height_m, b.levels, floor_h, default_h, random_range, b.id)
-        feature.setAttributes([b.id, b.source, round(h, 2), src])
+        feature.setAttributes([b.id, b.source, round(h, 2), src, view3d.facade_of(b.id)])
         geometry = QgsGeometry.fromWkt(writer._wkt(b))
         geometry.transform(xform)
         feature.setGeometry(geometry)
@@ -70,14 +71,28 @@ def write_model(result, path: str, floor_h: float, default_h: float, random_rang
     return writer.make_layer(path, "gpkg", "Buildings_3D", VIEW_NAME)
 
 
-def _symbol(colour: str, face: int):
+def _material(paint: str, floor_h: float):
+    """A plain colour, or a facade/roof texture tiled in metres."""
+    if paint.startswith("tex:"):
+        name = paint[4:]
+        material = _3d.QgsPhongTexturedMaterialSettings()
+        material.setDiffuseTexturePath(os.path.join(TEXTURE_DIR, name + ".png"))
+        material.setTextureScale(1.0 / (view3d.TEXTURES[name][1] or floor_h))    # one wall tile = one floor
+        material.setTextureRotation(180)      # QGIS hands the image to OpenGL top row first; this puts it upright
+        material.setAmbient(QColor("#6e6e6e"))
+    else:
+        material = _3d.QgsPhongMaterialSettings()
+        material.setDiffuse(QColor(paint))
+        material.setAmbient(QColor(paint).darker(180))
+    material.setSpecular(QColor("#202020"))
+    return material
+
+
+def _symbol(paint: str, face: int, floor_h: float = 3.0):
     """An extruded polygon that shows only the walls or only the roof, so each takes its own material."""
     symbol = _3d.QgsPolygon3DSymbol()
-    material = _3d.QgsPhongMaterialSettings()
-    base = QColor(colour)
-    material.setDiffuse(base)
-    material.setAmbient(base.darker(180))
-    material.setSpecular(QColor("#202020"))
+    material = _material(paint, floor_h)
+    base = QColor(view3d.plain_colour(paint))
     if hasattr(symbol, "setMaterialSettings"):
         symbol.setMaterialSettings(material)
     else:  # QGIS older than 3.36
@@ -99,15 +114,15 @@ def _symbol(colour: str, face: int):
     return symbol
 
 
-def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool) -> None:
+def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool, floor_h: float = 3.0) -> None:
     rows = view3d.classes(style_key, mark_estimated)
     root2d = QgsRuleBasedRenderer.Rule(None)
     root3d = _3d.QgsRuleBased3DRenderer.Rule(None)
     for key, expression, wall, roof in rows:
-        fill = QgsFillSymbol.createSimple({"color": roof, "outline_color": wall, "outline_width": "0.2"})
+        fill = QgsFillSymbol.createSimple({"color": view3d.plain_colour(roof), "outline_color": view3d.plain_colour(wall), "outline_width": "0.2"})
         root2d.appendChild(QgsRuleBasedRenderer.Rule(fill, 0, 0, expression or "", key))
         for face, colour in ((WALLS, wall), (ROOF, roof)):
-            rule = _3d.QgsRuleBased3DRenderer.Rule(_symbol(colour, face), expression or "")
+            rule = _3d.QgsRuleBased3DRenderer.Rule(_symbol(colour, face, floor_h), expression or "")
             rule.setDescription(key)
             root3d.appendChild(rule)
     layer.setRenderer(QgsRuleBasedRenderer(root2d))
@@ -132,7 +147,7 @@ def build(iface, result, output_path: str, floor_h: float, default_h: float, sty
     if not available():
         raise writer.WriteError(tr("نسخة QGIS هذه لا تحتوي على مكوّن العرض ثلاثي الأبعاد."))
     layer = write_model(result, model_path(output_path), floor_h, default_h, random_range)
-    style(layer, style_key, mark_estimated)
+    style(layer, style_key, mark_estimated, floor_h)
     project = QgsProject.instance()
     project.addMapLayer(layer)
     changed = None

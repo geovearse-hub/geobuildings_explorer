@@ -63,6 +63,14 @@ for n, key in enumerate(view3d.STYLE_KEYS):
         for f in feats:
             hits[f["id"]] += 1
     check("%s: one class per building" % key, set(hits.values()) == {1}, set(hits.values()))
+info = bridge.build(iface, result, path, 3.0, 9, "real_mixed", False)
+symbols = [r.symbol() for r in info["layer"].renderer3D().rootRule().children()]
+paths = [s.materialSettings().diffuseTexturePath() for s in symbols]
+check("textured style: every face has an existing texture", len(paths) == 8 and all(os.path.isfile(p) for p in paths), paths)
+check("textured style: one wall tile per floor, upright", abs(symbols[0].materialSettings().textureScale() - 1 / 3.0) < 1e-6
+      and symbols[0].materialSettings().textureRotation() == 180)
+check("mixed style uses all four facades", {f["tex"] for f in info["layer"].getFeatures()} == {0, 1, 2, 3})
+layer = info["layer"]
 check("rerun keeps one layer", len(project.mapLayers()) == 1, len(project.mapLayers()))
 check("layer is metric", layer.crs().authid() == "EPSG:32636")
 check("geographic project switched and reported", project.crs().authid() == "EPSG:32636")

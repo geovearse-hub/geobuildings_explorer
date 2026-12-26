@@ -554,4 +554,9 @@ EN_TEXT = {
     'أكثر عدد أدوار': 'Most floors',
     'افتراضي': 'Default',
     'عشوائي': 'Random',
+    'واقعي متنوع': 'Realistic mix',
+    'واقعي: طوب أحمر': 'Realistic: red brick',
+    'واقعي: محارة وبلكونات': 'Realistic: render and balconies',
+    'واقعي: حجر': 'Realistic: stone',
+    'واقعي: واجهات زجاج': 'Realistic: glass fronts',
 }

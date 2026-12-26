@@ -1,17 +1,20 @@
 """Optional page: turns the extracted footprints into a 3D block model inside QGIS."""
 from __future__ import annotations
 
+import os
+
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QComboBox, QPushButton
+from qgis.PyQt.QtGui import QPixmap
+from qgis.PyQt.QtWidgets import QComboBox, QLabel, QPushButton
 
 from ...core import terms, view3d
 from ...core.data import fmt_int
-from ..theme import C, icon
+from ..theme import C, RES_DIR, icon
 from ..widgets import SectionCard, SettingRow, SliderRow, Switch, dim, hbox, label
 from .base import Page, fact
 from ...core.i18n import tr
 
-STYLE_NAMES = ("طوب وخرسانة", "أبيض كلاسيكي", "ليلي", "حسب الارتفاع", "حسب المصدر")    # order of view3d.STYLE_KEYS
+STYLE_NAMES = ("واقعي متنوع", "واقعي: طوب أحمر", "واقعي: محارة وبلكونات", "واقعي: حجر", "واقعي: واجهات زجاج", "طوب وخرسانة", "أبيض كلاسيكي", "ليلي", "حسب الارتفاع", "حسب المصدر")    # order of view3d.STYLE_KEYS
 
 
 class View3DPage(Page):
@@ -45,6 +48,13 @@ class View3DPage(Page):
         self.style_box.setCurrentIndex(self.session.settings["v3_style"])
         self.style_box.currentIndexChanged.connect(lambda i: self.session.set_setting("v3_style", i))
         look.body.addWidget(self.style_box)
+        swatches = hbox(spacing=8)
+        self.swatches = [QLabel() for _ in range(4)]
+        for w in self.swatches:
+            w.setFixedSize(92, 92)
+            swatches.addWidget(w)
+        swatches.addStretch(1)
+        look.body.addLayout(swatches)
         self.mark = Switch(self.session.settings["v3_mark"])
         self.mark.toggled.connect(lambda on: self.session.set_setting("v3_mark", on))
         look.body.addWidget(SettingRow(tr("تمييز الارتفاعات المقدَّرة"), tr("تظهر بالرمادي المباني التي لا يُعرف ارتفاعها."), self.mark))
@@ -103,6 +113,18 @@ class View3DPage(Page):
     def refresh(self):
         result = None if self.session.sample else self.session.job.result
         s = self.session.settings
+        rows = view3d.STYLES[view3d.STYLE_KEYS[s["v3_style"]]]
+        paints = [row[2] for row in rows]
+        for i, w in enumerate(self.swatches):     # the facades of the chosen style
+            w.setVisible(i < len(paints))
+            if i < len(paints):
+                if paints[i].startswith("tex:"):
+                    picture = QPixmap(os.path.join(RES_DIR, "textures", paints[i][4:] + ".png"))
+                    w.setPixmap(picture.scaled(92, 92, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                    w.setStyleSheet("")
+                else:
+                    w.setPixmap(QPixmap())
+                    w.setStyleSheet("QLabel { background: %s; border-radius: 8px; }" % paints[i])
         on = s["v3_random"]
         dim(self.min_floors, on)
         dim(self.max_floors, on)
