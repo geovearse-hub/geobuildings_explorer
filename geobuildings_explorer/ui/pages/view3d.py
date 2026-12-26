@@ -7,7 +7,7 @@ from qgis.PyQt.QtWidgets import QComboBox, QPushButton
 from ...core import terms, view3d
 from ...core.data import fmt_int
 from ..theme import C, icon
-from ..widgets import SectionCard, SettingRow, SliderRow, Switch, hbox, label
+from ..widgets import SectionCard, SettingRow, SliderRow, Switch, dim, hbox, label
 from .base import Page, fact
 from ...core.i18n import tr
 
@@ -48,6 +48,7 @@ class View3DPage(Page):
         self.mark = Switch(self.session.settings["v3_mark"])
         self.mark.toggled.connect(lambda on: self.session.set_setting("v3_mark", on))
         look.body.addWidget(SettingRow(tr("تمييز الارتفاعات المقدَّرة"), tr("تظهر بالرمادي المباني التي لا يُعرف ارتفاعها."), self.mark))
+        look.body.addStretch(1)
         row.addWidget(look, 1)
         self.root.addLayout(row)
 
@@ -103,9 +104,9 @@ class View3DPage(Page):
         result = None if self.session.sample else self.session.job.result
         s = self.session.settings
         on = s["v3_random"]
-        self.min_floors.setEnabled(on)
-        self.max_floors.setEnabled(on)
-        self.default_h.setEnabled(not on)
+        dim(self.min_floors, on)
+        dim(self.max_floors, on)
+        dim(self.default_h, not on)
         span = (s["v3_min_floors"], s["v3_max_floors"]) if on else None
         counts = view3d.height_counts(result.buildings, s["v3_floor_h"], s["v3_default_h"], span) if result else None
         for key, value in self.facts.items():
