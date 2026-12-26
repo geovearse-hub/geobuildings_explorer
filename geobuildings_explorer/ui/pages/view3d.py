@@ -14,6 +14,10 @@ from ..widgets import SectionCard, SettingRow, SliderRow, Switch, dim, hbox, lab
 from .base import Page, fact
 from ...core.i18n import tr
 
+QUALITY_NAMES = ("منخفض", "وسط", "عالي")     # order of view3d.QUALITY
+QUALITY_HINTS = ("ألوان بسيطة بلا ظلال. الأخف، ويناسب المناطق الكبيرة.",
+                 "خامات واقعية مع ظلال الشمس. مناسب لأغلب المناطق.",
+                 "خامات وظلال أدق وتظليل للزوايا. يحتاج كارت شاشة جيداً ومنطقة صغيرة.")
 STYLE_NAMES = ("واقعي متنوع", "واقعي: طوب أحمر", "واقعي: محارة وبلكونات", "واقعي: حجر", "واقعي: واجهات زجاج", "طوب وخرسانة", "أبيض كلاسيكي", "ليلي", "حسب الارتفاع", "حسب المصدر")    # order of view3d.STYLE_KEYS
 
 
@@ -62,6 +66,17 @@ class View3DPage(Page):
         row.addWidget(look, 1)
         self.root.addLayout(row)
 
+        display = SectionCard(tr("جودة العرض"), "eye", tr("الظلال والواقعية على ثلاث درجات"), C.TEAL)
+        self.quality_box = QComboBox()
+        self.quality_box.addItems([tr(x) for x in QUALITY_NAMES])
+        self.quality_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.quality_box.setCurrentIndex(self.session.settings["v3_quality"])
+        self.quality_box.currentIndexChanged.connect(lambda i: self.session.set_setting("v3_quality", i))
+        display.body.addWidget(self.quality_box)
+        self.quality_hint = label("", "small", wrap=True)
+        display.body.addWidget(self.quality_hint)
+        self.root.addWidget(display)
+
         summary = SectionCard(tr("مصدر الارتفاعات في نتيجتك"), "building", None, C.MICROSOFT)
         facts = hbox(spacing=12)
         self.facts = {}
@@ -96,7 +111,9 @@ class View3DPage(Page):
             tr("أُضيفت الطبقة. افتح: View ثم 3D Map Views ثم New 3D Map View.")
         if info["crs_changed"]:
             text += " " + tr("وغُيّر نظام إحداثيات المشروع إلى %s لأن العرض ثلاثي الأبعاد يحتاج الأمتار.") % info["crs_changed"]
-        self.notify(text, "success")
+        if info["opened"] and not info["scene_ok"]:
+            text += " " + tr("تعذّر ضبط الظلال تلقائياً؛ فعّلها من إعدادات نافذة 3D.")
+        self.notify(text, "success" if info["scene_ok"] else "warning")
 
     def on_changed(self, key):
         if key == "settings":
@@ -105,6 +122,7 @@ class View3DPage(Page):
             self.default_h.set_value(s["v3_default_h"])
             self.style_box.setCurrentIndex(s["v3_style"])
             self.mark.set_checked_silent(s["v3_mark"])
+            self.quality_box.setCurrentIndex(s["v3_quality"])
             self.rand.set_checked_silent(s["v3_random"])
             self.min_floors.set_value(s["v3_min_floors"])
             self.max_floors.set_value(s["v3_max_floors"])
@@ -125,6 +143,7 @@ class View3DPage(Page):
                 else:
                     w.setPixmap(QPixmap())
                     w.setStyleSheet("QLabel { background: %s; border-radius: 8px; }" % paints[i])
+        self.quality_hint.setText(tr(QUALITY_HINTS[s["v3_quality"]]))
         on = s["v3_random"]
         dim(self.min_floors, on)
         dim(self.max_floors, on)

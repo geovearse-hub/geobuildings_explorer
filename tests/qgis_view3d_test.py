@@ -86,6 +86,39 @@ check("random heights written and marked", {f["h_src"] for f in feats} == {"data
       and all(3 <= f["h_m"] <= 18 for f in feats if f["h_src"] == "random") and len({f["h_m"] for f in feats if f["h_src"] == "random"}) > 3)
 grey = view3d.classes("brick", True)[-1][1]
 check("random ones fall in the grey class", len(list(info["layer"].getFeatures(grey))) == sum(f["h_src"] == "random" for f in feats))
+# --- the three display levels on a real Qgs3DMapSettings
+from qgis import _3d
+from qgis.core import QgsReadWriteContext
+from qgis.PyQt.QtXml import QDomDocument
+
+
+def scene_xml(settings):
+    document = QDomDocument()
+    element = settings.writeXml(document, QgsReadWriteContext())
+    get = lambda tag, attr: element.firstChildElement(tag).attribute(attr)
+    lights = element.firstChildElement("lights").childNodes().size()
+    return element, get, lights
+
+
+layer = list(project.mapLayers().values())[0]
+settings = _3d.Qgs3DMapSettings()
+settings.setCrs(layer.crs())
+settings.setLayers([layer])
+for level, shadows, occlusion, size in ((0, "0", "0", "1024"), (1, "1", "0", "2048"), (2, "1", "1", "4096"), (0, "0", "0", "1024")):
+    bridge.apply_scene(settings, level, 900)
+    element, get, lights = scene_xml(settings)
+    state = (get("shadow-rendering", "shadow-rendering-enabled"), get("screen-space-ambient-occlusion", "enabled"), lights)
+    check("level %d: shadows %s, occlusion %s, two lights" % (level, shadows, occlusion), state == (shadows, occlusion, 2), state)
+    stored = get("shadow-rendering", "shadow-map-resolution")
+    check("level %d: shadow detail kept" % level, stored in (size, ""), stored)
+    sun = element.firstChildElement("lights").firstChildElement("directional-light")
+    if sun.hasAttribute("id"):
+        check("level %d: shadows use the sun (QGIS 4)" % level, get("shadow-rendering", "light-source") == sun.attribute("id"),
+              (get("shadow-rendering", "light-source"), sun.attribute("id")))
+    check("level %d: layers survive" % level, [x.id() for x in settings.layers()] == [layer.id()])
+low = bridge.build(iface, result, path, 3.0, 9, "real_mixed", False, quality=0)["layer"]
+check("low level uses no textures", all(not hasattr(r.symbol().materialSettings(), "diffuseTexturePath")
+                                        for r in low.renderer3D().rootRule().children()))
 plugin = pkg.classFactory(iface); plugin.initGui(); plugin.run()
 win = plugin.window; win.go("view3d")
 win.pages["view3d"].create()

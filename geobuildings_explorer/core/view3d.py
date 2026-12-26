@@ -36,6 +36,15 @@ STYLE_KEYS = ("real_mixed", "real_brick", "real_plaster", "real_stone", "real_gl
 ESTIMATED = ("estimated", '"h_src" IN (\'default\', \'random\')', "#8a8f99", "#b8bdc6")     # grey: nothing is known about the height
 
 
+# display quality, lightest first; "shadow_map" is the resolution of the sun's shadow picture
+LOW, MEDIUM, HIGH = 0, 1, 2
+QUALITY = (
+    {"textures": False, "shadows": False, "occlusion": False, "shadow_map": 1024, "smooth": False},
+    {"textures": True, "shadows": True, "occlusion": False, "shadow_map": 2048, "smooth": False},
+    {"textures": True, "shadows": True, "occlusion": True, "shadow_map": 4096, "smooth": True},
+)
+
+
 def facade_of(key: str) -> int:
     """Which facade a building gets in the mixed style; stable for the same building."""
     return MIXED_SHARE[hashlib.sha256(str(key).encode("utf-8")).digest()[4] % len(MIXED_SHARE)]

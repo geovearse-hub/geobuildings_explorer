@@ -559,4 +559,13 @@ EN_TEXT = {
     'واقعي: محارة وبلكونات': 'Realistic: render and balconies',
     'واقعي: حجر': 'Realistic: stone',
     'واقعي: واجهات زجاج': 'Realistic: glass fronts',
+    'منخفض': 'Low',
+    'وسط': 'Medium',
+    'عالي': 'High',
+    'جودة العرض': 'Display quality',
+    'الظلال والواقعية على ثلاث درجات': 'Shadows and realism in three levels',
+    'ألوان بسيطة بلا ظلال. الأخف، ويناسب المناطق الكبيرة.': 'Plain colours, no shadows. Lightest; good for large areas.',
+    'خامات واقعية مع ظلال الشمس. مناسب لأغلب المناطق.': 'Realistic textures with sun shadows. Suits most areas.',
+    'خامات وظلال أدق وتظليل للزوايا. يحتاج كارت شاشة جيداً ومنطقة صغيرة.': 'Textures, sharper shadows and corner shading. Needs a good graphics card and a small area.',
+    'تعذّر ضبط الظلال تلقائياً؛ فعّلها من إعدادات نافذة 3D.': 'Shadows could not be set automatically; turn them on in the 3D view settings.',
 }

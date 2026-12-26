@@ -1,12 +1,15 @@
 """Builds the 3D block model in QGIS: a GeoPackage layer with a height per building, a 3D style and a 3D map view."""
 from __future__ import annotations
 
+import math
 import os
 
 from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsFillSymbol,
-                       QgsGeometry, QgsProject, QgsProperty, QgsPropertyCollection, QgsRuleBasedRenderer,
+                       QgsGeometry, QgsMessageLog, QgsProject, QgsProperty, QgsPropertyCollection, QgsReadWriteContext,
+                       QgsRuleBasedRenderer, QgsVector3D,
                        QgsVectorFileWriter, QgsVectorLayer)
 from qgis.PyQt.QtGui import QColor
+from qgis.PyQt.QtXml import QDomDocument
 
 from ..core import view3d
 from ..core.i18n import tr
@@ -114,8 +117,11 @@ def _symbol(paint: str, face: int, floor_h: float = 3.0):
     return symbol
 
 
-def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool, floor_h: float = 3.0) -> None:
+def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool, floor_h: float = 3.0,
+          textures: bool = True) -> None:
     rows = view3d.classes(style_key, mark_estimated)
+    if not textures:
+        rows = [(k, f, view3d.plain_colour(w), view3d.plain_colour(r)) for k, f, w, r in rows]
     root2d = QgsRuleBasedRenderer.Rule(None)
     root3d = _3d.QgsRuleBased3DRenderer.Rule(None)
     for key, expression, wall, roof in rows:
@@ -132,22 +138,78 @@ def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool, floor_h: 
     layer.triggerRepaint()
 
 
-def open_view(iface) -> bool:
-    """Opens (or reuses) a 3D map view. False when this QGIS cannot do it from a plugin."""
+def open_view(iface):
+    """Opens (or reuses) a 3D map view and returns its canvas; None when this QGIS cannot do it from a plugin."""
     if iface is None or not hasattr(iface, "createNewMapCanvas3D"):
-        return False
+        return None
     for canvas in iface.mapCanvases3D() if hasattr(iface, "mapCanvases3D") else []:
         if canvas.objectName() == VIEW_NAME:
-            return True
-    return iface.createNewMapCanvas3D(VIEW_NAME) is not None
+            return canvas
+    return iface.createNewMapCanvas3D(VIEW_NAME)
+
+
+def _lights():
+    """A low afternoon sun that casts the shadows, and a weak light from the other side."""
+    lights = []
+    for direction, intensity, colour in (((0.45, 0.55, -0.70), 0.95, "#fff1d6"), ((-0.60, -0.35, -0.55), 0.35, "#c9dcff")):
+        light = _3d.QgsDirectionalLightSettings()
+        light.setDirection(QgsVector3D(*direction))
+        light.setIntensity(intensity)
+        light.setColor(QColor(colour))
+        lights.append(light)
+    return lights
+
+
+def apply_scene(settings, quality: int, reach_m: float) -> None:
+    """Sun, shadows and ambient occlusion on a Qgs3DMapSettings.
+
+    QGIS does not expose the shadow classes to Python, so the settings are written to XML, edited and read back,
+    then the view is told what changed (the same path a saved project takes)."""
+    level = view3d.QUALITY[quality]
+    lights = _lights()
+    settings.setLightSources(lights)
+    context = QgsReadWriteContext()
+    document = QDomDocument()
+    element = settings.writeXml(document, context)
+
+    def child(tag):
+        node = element.firstChildElement(tag)
+        if node.isNull():
+            node = document.createElement(tag)
+            element.appendChild(node)
+        return node
+
+    shadow = child("shadow-rendering")
+    shadow.setAttribute("shadow-rendering-enabled", "1" if level["shadows"] else "0")
+    shadow.setAttribute("shadow-map-resolution", str(level["shadow_map"]))
+    shadow.setAttribute("max-shadow-rendering-distance", str(int(min(6000, max(1500, reach_m * 2)))))
+    shadow.setAttribute("shadow-bias", "0.00001")
+    shadow.setAttribute("selected-directional-light", "0")                      # QGIS 3: the sun by position
+    saved_sun = element.firstChildElement("lights").firstChildElement("directional-light")
+    if saved_sun.hasAttribute("id"):                                            # QGIS 4: the sun by id
+        shadow.setAttribute("light-source", saved_sun.attribute("id"))
+    occlusion = child("screen-space-ambient-occlusion")
+    occlusion.setAttribute("enabled", "1" if level["occlusion"] else "0")
+    occlusion.setAttribute("intensity", "0.6")
+    occlusion.setAttribute("radius", "15")
+    occlusion.setAttribute("threshold", "0.5")
+
+    settings.readXml(element, context)
+    settings.resolveReferences(QgsProject.instance())
+    settings.setBackgroundColor(QColor("#a9c8e8" if level["shadows"] else "#1c2637"))
+    if hasattr(settings, "setMsaaEnabled"):
+        settings.setMsaaEnabled(level["smooth"])
+    settings.lightSourcesChanged.emit()
+    settings.shadowSettingsChanged.emit()
+    settings.ambientOcclusionSettingsChanged.emit()
 
 
 def build(iface, result, output_path: str, floor_h: float, default_h: float, style_key: str, mark_estimated: bool,
-          random_range=None) -> dict:
+          random_range=None, quality: int = view3d.MEDIUM) -> dict:
     if not available():
         raise writer.WriteError(tr("نسخة QGIS هذه لا تحتوي على مكوّن العرض ثلاثي الأبعاد."))
     layer = write_model(result, model_path(output_path), floor_h, default_h, random_range)
-    style(layer, style_key, mark_estimated, floor_h)
+    style(layer, style_key, mark_estimated, floor_h, view3d.QUALITY[quality]["textures"])
     project = QgsProject.instance()
     project.addMapLayer(layer)
     changed = None
@@ -160,4 +222,12 @@ def build(iface, result, output_path: str, floor_h: float, default_h: float, sty
         target.scale(1.1)
         canvas.setExtent(target)
         canvas.refresh()
-    return {"path": layer.source().split("|")[0], "layer": layer, "crs_changed": changed, "opened": open_view(iface)}
+    canvas3d, scene_ok = open_view(iface), True
+    if canvas3d is not None:
+        try:
+            apply_scene(canvas3d.mapSettings(), quality, math.hypot(layer.extent().width(), layer.extent().height()))
+        except Exception as exc:  # noqa: BLE001 - the model is already in the project; only the lighting is missing
+            scene_ok = False
+            QgsMessageLog.logMessage("3D lighting: %s" % exc, "GeoBuildings")
+    return {"path": layer.source().split("|")[0], "layer": layer, "crs_changed": changed,
+            "opened": canvas3d is not None, "scene_ok": scene_ok}
