@@ -548,4 +548,10 @@ EN_TEXT = {
     'أُضيف النموذج ثلاثي الأبعاد إلى المشروع.': 'The 3D model was added to the project.',
     'أُضيفت الطبقة. افتح: View ثم 3D Map Views ثم New 3D Map View.': 'The layer was added. Open View, then 3D Map Views, then New 3D Map View.',
     'وغُيّر نظام إحداثيات المشروع إلى %s لأن العرض ثلاثي الأبعاد يحتاج الأمتار.': 'The project CRS was changed to %s because the 3D view needs metres.',
+    'ارتفاعات عشوائية': 'Random heights',
+    'للمباني المجهولة فقط، بدلاً من قيمة واحدة. للشكل وليست قياساً.': 'For unknown buildings only, instead of one value. For looks, not a measurement.',
+    'أقل عدد أدوار': 'Fewest floors',
+    'أكثر عدد أدوار': 'Most floors',
+    'افتراضي': 'Default',
+    'عشوائي': 'Random',
 }

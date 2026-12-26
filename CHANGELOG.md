@@ -3,6 +3,7 @@
 ## 0.8.0
 - Optional 3D view page: block model in the QGIS 3D map view from recorded heights, floor counts or a default.
 - Brick, white, night, by-height and by-source styles; guessed heights can be greyed out.
+- Optional random floor counts (your range) for buildings of unknown height; the same building keeps its value between runs.
 - The model is saved as `<output>_3D.gpkg`.
 
 ## 0.7.0

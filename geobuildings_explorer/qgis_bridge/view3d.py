@@ -36,8 +36,8 @@ def model_path(output_path: str) -> str:
     return base + "_3D.gpkg"
 
 
-def write_model(result, path: str, floor_h: float, default_h: float) -> QgsVectorLayer:
-    """Writes the footprints in UTM with h_m (metres) and h_src (data / floors / default) and returns the layer."""
+def write_model(result, path: str, floor_h: float, default_h: float, random_range=None) -> QgsVectorLayer:
+    """Writes the footprints in UTM with h_m (metres) and h_src (data / floors / default / random) and returns the layer."""
     lon, lat = result.buildings[0].centroid
     crs = QgsCoordinateReferenceSystem.fromEpsgId(utm_epsg(lon, lat))
     xform = QgsCoordinateTransform(QgsCoordinateReferenceSystem.fromEpsgId(4326), crs, QgsProject.instance().transformContext())
@@ -59,7 +59,7 @@ def write_model(result, path: str, floor_h: float, default_h: float) -> QgsVecto
         raise writer.WriteError(tr("تعذّر إنشاء الملف. تأكد أن المسار قابل للكتابة وأن الملف غير مفتوح في برنامج آخر. %s") % out.errorMessage())
     for b in result.buildings:
         feature = QgsFeature(fields)
-        h, src = view3d.height_of(b.height_m, b.levels, floor_h, default_h)
+        h, src = view3d.height_of(b.height_m, b.levels, floor_h, default_h, random_range, b.id)
         feature.setAttributes([b.id, b.source, round(h, 2), src])
         geometry = QgsGeometry.fromWkt(writer._wkt(b))
         geometry.transform(xform)
@@ -127,10 +127,11 @@ def open_view(iface) -> bool:
     return iface.createNewMapCanvas3D(VIEW_NAME) is not None
 
 
-def build(iface, result, output_path: str, floor_h: float, default_h: float, style_key: str, mark_estimated: bool) -> dict:
+def build(iface, result, output_path: str, floor_h: float, default_h: float, style_key: str, mark_estimated: bool,
+          random_range=None) -> dict:
     if not available():
         raise writer.WriteError(tr("نسخة QGIS هذه لا تحتوي على مكوّن العرض ثلاثي الأبعاد."))
-    layer = write_model(result, model_path(output_path), floor_h, default_h)
+    layer = write_model(result, model_path(output_path), floor_h, default_h, random_range)
     style(layer, style_key, mark_estimated)
     project = QgsProject.instance()
     project.addMapLayer(layer)

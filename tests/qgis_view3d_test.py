@@ -26,6 +26,9 @@ def check(name, cond, extra=""):
 check("height: recorded wins", view3d.height_of(14.5, 2, 3.0, 9) == (14.5, "data"))
 check("height: floors", view3d.height_of(None, 4, 3.0, 9) == (12.0, "floors"))
 check("height: default", view3d.height_of(None, None, 3.0, 9) == (9.0, "default"))
+check("height: random is stable and in range", view3d.height_of(None, None, 3.0, 9, (2, 5), "x1") == view3d.height_of(None, None, 3.0, 9, (2, 5), "x1")
+      and {view3d.random_floors("b%d" % i, 2, 5) for i in range(200)} == {2, 3, 4, 5})
+check("height: random never replaces recorded", view3d.height_of(14.5, None, 3.0, 9, (2, 5), "x1") == (14.5, "data"))
 check("height: nonsense ignored", view3d.height_of(-1, 5000, 3.0, 9) == (9.0, "default"))
 
 
@@ -69,6 +72,12 @@ check("height sources recorded", srcs == ["data", "default", "floors"], srcs)
 info = bridge.build(iface, result, path, 3.0, 9, "brick", False)
 check("second run keeps metric CRS untouched", info["crs_changed"] is None)
 
+info = bridge.build(iface, result, path, 3.0, 9, "brick", True, (6, 1))
+feats = list(info["layer"].getFeatures())
+check("random heights written and marked", {f["h_src"] for f in feats} == {"data", "floors", "random"}
+      and all(3 <= f["h_m"] <= 18 for f in feats if f["h_src"] == "random") and len({f["h_m"] for f in feats if f["h_src"] == "random"}) > 3)
+grey = view3d.classes("brick", True)[-1][1]
+check("random ones fall in the grey class", len(list(info["layer"].getFeatures(grey))) == sum(f["h_src"] == "random" for f in feats))
 plugin = pkg.classFactory(iface); plugin.initGui(); plugin.run()
 win = plugin.window; win.go("view3d")
 win.pages["view3d"].create()

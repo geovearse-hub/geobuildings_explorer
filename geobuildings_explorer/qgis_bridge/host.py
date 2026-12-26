@@ -169,7 +169,8 @@ class QgisHost(Host):
     def build_3d(self, result, settings):
         try:
             return view3d.build(self.iface, result, settings["output_path"], settings["v3_floor_h"], settings["v3_default_h"],
-                                STYLE_KEYS[settings["v3_style"]], settings["v3_mark"]), None
+                                STYLE_KEYS[settings["v3_style"]], settings["v3_mark"],
+                                (settings["v3_min_floors"], settings["v3_max_floors"]) if settings["v3_random"] else None), None
         except writer.WriteError as exc:
             return None, str(exc)
 

@@ -27,6 +27,15 @@ class View3DPage(Page):
         self.default_h.valueChanged.connect(lambda v: self.session.set_setting("v3_default_h", v))
         heights.body.addWidget(self.floor_h)
         heights.body.addWidget(self.default_h)
+        self.rand = Switch(self.session.settings["v3_random"])
+        self.rand.toggled.connect(lambda on: self.session.set_setting("v3_random", on))
+        heights.body.addWidget(SettingRow(tr("ارتفاعات عشوائية"), tr("للمباني المجهولة فقط، بدلاً من قيمة واحدة. للشكل وليست قياساً."), self.rand))
+        self.min_floors = SliderRow(tr("أقل عدد أدوار"), "", 1, 15, 1, self.session.settings["v3_min_floors"], str)
+        self.max_floors = SliderRow(tr("أكثر عدد أدوار"), "", 1, 15, 1, self.session.settings["v3_max_floors"], str)
+        self.min_floors.valueChanged.connect(lambda v: self.session.set_setting("v3_min_floors", v))
+        self.max_floors.valueChanged.connect(lambda v: self.session.set_setting("v3_max_floors", v))
+        heights.body.addWidget(self.min_floors)
+        heights.body.addWidget(self.max_floors)
         row.addWidget(heights, 1)
 
         look = SectionCard(tr("الخامة والألوان"), "layers", tr("لون مستقل للحوائط وللسطح"), C.GOOGLE)
@@ -45,7 +54,7 @@ class View3DPage(Page):
         summary = SectionCard(tr("مصدر الارتفاعات في نتيجتك"), "building", None, C.MICROSOFT)
         facts = hbox(spacing=12)
         self.facts = {}
-        for key, caption in ((view3d.DATA, tr("ارتفاع مسجّل")), (view3d.FLOORS, tr("من عدد الأدوار")), (view3d.DEFAULT, tr("قيمة افتراضية"))):
+        for key, caption in ((view3d.DATA, tr("ارتفاع مسجّل")), (view3d.FLOORS, tr("من عدد الأدوار")), (view3d.DEFAULT, tr("افتراضي")), (view3d.RANDOM, tr("عشوائي"))):
             box, value = fact(caption, "—")
             self.facts[key] = value
             facts.addWidget(box)
@@ -85,11 +94,19 @@ class View3DPage(Page):
             self.default_h.set_value(s["v3_default_h"])
             self.style_box.setCurrentIndex(s["v3_style"])
             self.mark.set_checked_silent(s["v3_mark"])
+            self.rand.set_checked_silent(s["v3_random"])
+            self.min_floors.set_value(s["v3_min_floors"])
+            self.max_floors.set_value(s["v3_max_floors"])
         super().on_changed(key)
 
     def refresh(self):
         result = None if self.session.sample else self.session.job.result
         s = self.session.settings
-        counts = view3d.height_counts(result.buildings, s["v3_floor_h"], s["v3_default_h"]) if result else None
+        on = s["v3_random"]
+        self.min_floors.setEnabled(on)
+        self.max_floors.setEnabled(on)
+        self.default_h.setEnabled(not on)
+        span = (s["v3_min_floors"], s["v3_max_floors"]) if on else None
+        counts = view3d.height_counts(result.buildings, s["v3_floor_h"], s["v3_default_h"], span) if result else None
         for key, value in self.facts.items():
             value.setText(fmt_int(counts[key]) if counts else "—")
