@@ -176,7 +176,8 @@ class QgisHost(Host):
             info = view3d.build(self.iface, result, settings["output_path"], settings["v3_floor_h"], settings["v3_default_h"],
                                 STYLE_KEYS[settings["v3_style"]], settings["v3_mark"],
                                 (settings["v3_min_floors"], settings["v3_max_floors"]) if settings["v3_random"] else None,
-                                settings["v3_quality"])
+                                settings["v3_quality"],
+                                previous=(self._model or {}).get("canvas"))
             self._model = info
             return info, None
         except writer.WriteError as exc:
@@ -190,7 +191,10 @@ class QgisHost(Host):
         if not model or model.get("canvas") is None:
             return tr("أنشئ العرض ثلاثي الأبعاد أولاً.")
         try:
-            canvas = view3d.open_view(self.iface)
+            canvas = model["canvas"]
+            if not any(c == canvas for c in self.iface.mapCanvases3D()):      # the person closed the view
+                return tr("أنشئ العرض ثلاثي الأبعاد أولاً.")
+            view3d.show_view(self.iface)
             centre, reach = view3d.framing(canvas, model["layer"])
             path = os.path.splitext(model["path"])[0] + "_tour.avi" if record else ""
             self._tour = Tour(canvas, centre, reach, preset, seconds, path, titles, on_done)

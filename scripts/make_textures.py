@@ -72,6 +72,9 @@ def slab(img, colour):
 
 
 def save(name, img):
+    # the 3D view's lights brighten a surface (roofs almost twice), so the files are drawn darker than they should look
+    gain = 0.42 if name.startswith("roof") else 0.8
+    img = img.convert("RGB").point(lambda v: int(v * gain))
     img.convert("P", palette=Image.ADAPTIVE, colors=128).save(os.path.join(OUT, name + ".png"), optimize=True)
 
 

@@ -9,6 +9,7 @@ from qgis.core import (Qgis, QgsCoordinateReferenceSystem, QgsCoordinateTransfor
                        QgsRuleBasedRenderer, QgsVector3D,
                        QgsVectorFileWriter, QgsVectorLayer)
 from qgis.PyQt.QtGui import QColor
+from qgis.PyQt.QtWidgets import QDockWidget
 from qgis.PyQt.QtXml import QDomDocument
 
 from ..core import view3d
@@ -82,12 +83,12 @@ def _material(paint: str, floor_h: float):
         material.setDiffuseTexturePath(os.path.join(TEXTURE_DIR, name + ".png"))
         material.setTextureScale(1.0 / (view3d.TEXTURES[name][1] or floor_h))    # one wall tile = one floor
         material.setTextureRotation(180)      # QGIS hands the image to OpenGL top row first; this puts it upright
-        material.setAmbient(QColor("#6e6e6e"))
+        material.setAmbient(QColor("#3c3c3c"))
     else:
         material = _3d.QgsPhongMaterialSettings()
         material.setDiffuse(QColor(paint))
         material.setAmbient(QColor(paint).darker(180))
-    material.setSpecular(QColor("#202020"))
+    material.setSpecular(QColor("#000000"))      # a glossy highlight washes flat roofs out
     return material
 
 
@@ -138,23 +139,33 @@ def style(layer: QgsVectorLayer, style_key: str, mark_estimated: bool, floor_h: 
     layer.triggerRepaint()
 
 
-def open_view(iface):
+def show_view(iface) -> None:
+    """Brings the 3D view back when the person closed it: closing only hides its panel."""
+    window = iface.mainWindow() if hasattr(iface, "mainWindow") else None
+    for dock in window.findChildren(QDockWidget) if window is not None else []:
+        if VIEW_NAME in dock.windowTitle():
+            dock.show()
+            dock.raise_()
+
+
+def open_view(iface, previous=None):
     """Opens (or reuses) a 3D map view and returns its canvas; None when this QGIS cannot do it from a plugin."""
     if iface is None or not hasattr(iface, "createNewMapCanvas3D"):
         return None
-    for canvas in iface.mapCanvases3D() if hasattr(iface, "mapCanvases3D") else []:
-        if canvas.objectName() == VIEW_NAME:
-            return canvas
+    # QGIS does not name the canvas after the view, so the one opened before is recognised by the object itself
+    if previous is not None and hasattr(iface, "mapCanvases3D") and any(c == previous for c in iface.mapCanvases3D()):
+        show_view(iface)
+        return previous
     return iface.createNewMapCanvas3D(VIEW_NAME)
 
 
 def _lights():
     """A low afternoon sun that casts the shadows, and a weak light from the other side."""
     lights = []
-    for direction, intensity, colour in (((0.45, 0.55, -0.70), 0.95, "#fff1d6"), ((-0.60, -0.35, -0.55), 0.35, "#c9dcff")):
+    for direction, intensity, colour in (((0.45, 0.55, -0.70), 0.62, "#fff1d6"), ((-0.60, -0.35, -0.55), 0.18, "#c9dcff")):
         light = _3d.QgsDirectionalLightSettings()
         light.setDirection(QgsVector3D(*direction))
-        light.setIntensity(intensity)
+        light.setIntensity(intensity * (1.8 if Qgis.versionInt() >= 40000 else 1.0))   # QGIS 4 renders darker
         light.setColor(QColor(colour))
         lights.append(light)
     return lights
@@ -194,6 +205,8 @@ def apply_scene(settings, quality: int, reach_m: float) -> None:
     occlusion.setAttribute("radius", "15")
     occlusion.setAttribute("threshold", "0.5")
 
+    child("axis3d").setAttribute("mode", "Off")      # the axis arrows would be filmed with the buildings
+
     settings.readXml(element, context)
     settings.resolveReferences(QgsProject.instance())
     settings.setBackgroundColor(QColor("#a9c8e8" if level["shadows"] else "#1c2637"))
@@ -202,6 +215,7 @@ def apply_scene(settings, quality: int, reach_m: float) -> None:
     settings.lightSourcesChanged.emit()
     settings.shadowSettingsChanged.emit()
     settings.ambientOcclusionSettingsChanged.emit()
+    settings.axisSettingsChanged.emit()
 
 
 def framing(canvas, layer):
@@ -209,11 +223,11 @@ def framing(canvas, layer):
     extent = layer.extent()
     centre = extent.center()
     point = canvas.mapSettings().mapToWorldCoordinates(QgsVector3D(centre.x(), centre.y(), 0))
-    return point, max(150.0, math.hypot(extent.width(), extent.height()) * 1.15)
+    return point, max(150.0, math.hypot(extent.width(), extent.height()) * 0.95)
 
 
 def build(iface, result, output_path: str, floor_h: float, default_h: float, style_key: str, mark_estimated: bool,
-          random_range=None, quality: int = view3d.MEDIUM) -> dict:
+          random_range=None, quality: int = view3d.MEDIUM, previous=None) -> dict:
     if not available():
         raise writer.WriteError(tr("نسخة QGIS هذه لا تحتوي على مكوّن العرض ثلاثي الأبعاد."))
     layer = write_model(result, model_path(output_path), floor_h, default_h, random_range)
@@ -230,7 +244,7 @@ def build(iface, result, output_path: str, floor_h: float, default_h: float, sty
         target.scale(1.1)
         canvas.setExtent(target)
         canvas.refresh()
-    canvas3d, scene_ok = open_view(iface), True
+    canvas3d, scene_ok = open_view(iface, previous), True
     if canvas3d is not None:
         try:
             apply_scene(canvas3d.mapSettings(), quality, math.hypot(layer.extent().width(), layer.extent().height()))

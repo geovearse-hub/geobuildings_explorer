@@ -134,6 +134,7 @@ class Tour(QObject):
 
     def _record_frame(self) -> None:
         image = self.grab(self.canvas).convertToFormat(QImage.Format.Format_RGB32)
+        image.setDevicePixelRatio(1.0)     # draw in real pixels (Windows display scaling would push the titles outside)
         if self.video is None:
             if image.width() < 64 or image.height() < 64 or is_blank(image):
                 self._finish(tr("تعذّر التقاط صورة نافذة 3D. اجعلها ظاهرة بالكامل، وعلى macOS اسمح لـ QGIS بتسجيل الشاشة."))

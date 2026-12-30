@@ -164,16 +164,36 @@ def style_layer(layer: QgsVectorLayer) -> None:
     layer.setRenderer(QgsSingleSymbolRenderer(symbol))
 
 
+def release_from_3d(layers) -> None:
+    """Takes layers out of the open 3D views before they are removed from the project.
+
+    QGIS (3.44 and 4.4) closes itself when a layer shown in a 3D view is deleted first and leaves the view afterwards."""
+    from qgis import utils
+    iface = getattr(utils, "iface", None)
+    if iface is None or not layers or not hasattr(iface, "mapCanvases3D"):
+        return
+    gone = {layer.id() for layer in layers}
+    for canvas in iface.mapCanvases3D():
+        settings = canvas.mapSettings()
+        if settings is None:
+            continue
+        shown = settings.layers()
+        keep = [layer for layer in shown if layer.id() not in gone]
+        if len(keep) != len(shown):
+            settings.setLayers(keep)
+
+
 def remove_stale_layers(path: str, layer_name: str) -> int:
     """Drops project layers that still point at the file/layer we just rewrote, so reruns do not pile up duplicates."""
-    project, removed = QgsProject.instance(), 0
+    project = QgsProject.instance()
     norm = os.path.normcase(os.path.abspath(path))
-    for layer in list(project.mapLayers().values()):
-        src = layer.source().split("|")[0]
-        if os.path.normcase(os.path.abspath(src)) == norm and ("layername=%s" % layer_name in layer.source() or "|" not in layer.source()):
-            project.removeMapLayer(layer.id())
-            removed += 1
-    return removed
+    stale = [layer for layer in project.mapLayers().values()
+             if os.path.normcase(os.path.abspath(layer.source().split("|")[0])) == norm
+             and ("layername=%s" % layer_name in layer.source() or "|" not in layer.source())]
+    release_from_3d(stale)
+    for layer_id in [layer.id() for layer in stale]:
+        project.removeMapLayer(layer_id)
+    return len(stale)
 
 
 def add_to_project(iface, path: str, fmt: str, layer_name: str, display_name: str):

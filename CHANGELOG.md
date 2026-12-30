@@ -5,9 +5,13 @@
 - Realistic textured styles: facades with windows (red brick, render with balconies, stone, glass, or a mix) and concrete or tile roofs; original textures in `resources/textures`.
 - Brick, white, night, by-height and by-source styles; guessed heights can be greyed out.
 - Display quality: low (plain colours), medium (textures and sun shadows), high (sharper shadows and ambient occlusion).
+- Fixed during live testing in QGIS 3.44 and 4.4: rebuilding the 3D view (or re-extracting while it is open) no longer closes QGIS; the tour films the view that was built instead of opening an unlit one; a closed view is shown again; walls and roofs are no longer washed out; video titles stay inside the picture with Windows display scaling.
 - Cinematic presentation: three camera tours, playable in the 3D view or recorded as a Motion-JPEG AVI (no extra software) with area name, building count and developer titles.
 - Optional random floor counts (your range) for buildings of unknown height; the same building keeps its value between runs.
 - The model is saved as `<output>_3D.gpkg`.
+
+## 0.7.1
+- Marked as stable (no longer experimental). No functional changes.
 
 ## 0.7.0
 - New source: **Overture Maps Buildings**. It merges OpenStreetMap, Esri Community Maps and machine-learning footprints (Microsoft, Google and others) into one de-duplicated layer, with building height and floor count where known and a stable ID per building. Only the area you choose is read, straight from the public GeoParquet files of the newest release (found automatically), through the GDAL that ships with QGIS. It needs GDAL 3.10 or newer built with the Parquet driver; when this QGIS cannot do that, the source says so in plain words and the other sources keep working.
